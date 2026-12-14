@@ -298,4 +298,947 @@
       <p>당정역에서 용호고등학교까지 이어지는 <b>군포시 당동</b>을 3D로 자유롭게 거닐며, <b>당동주공 2-2단지</b>가 당동 최고의 대표 단지로 빛나길 기원하는 힐링 공간입니다.</p>
       <div class="controls-tip">
         • <b>산책 이동</b>: 방향키(WASD) 또는 좌측 조이스틱<br>
-        • <b>360° 시점 회전
+        • <b>360° 시점 회전</b>: 마우스 드래그 또는 화면 오른쪽 터치 스와이프<br>
+        • <b>소원 풍등 (Space)</b>: 밤하늘로 2-2단지 떡상 기원 풍등 날리기<br>
+        • <b>벤치 휴식 (R)</b>: 단지 정원·체육공원 벤치에 앉아 풍경 감상
+      </div>
+      <button id="enter-btn">당동 3D 월드 산책 시작하기 ✨</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // 1. Web Audio API 힐링 오르골 BGM & 차임벨
+  let audioCtx = null;
+  let bgmEnabled = true;
+  let bgmTimer = null;
+  // 평온한 펜타토닉/메이저9 음계 (C4, D4, E4, G4, A4, B4, D5, E5)
+  const healingNotes = [261.63, 293.66, 329.63, 392.00, 440.00, 493.88, 587.33, 659.25];
+
+  function initAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playMusicBoxNote(freq, duration = 2.2, vol = 0.055) {
+    if (!bgmEnabled) return;
+    try {
+      initAudio();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + duration);
+    } catch (e) {}
+  }
+
+  function startHealingBGM() {
+    if (bgmTimer) clearInterval(bgmTimer);
+    bgmTimer = setInterval(() => {
+      if (!bgmEnabled) return;
+      const note = healingNotes[Math.floor(Math.random() * healingNotes.length)];
+      playMusicBoxNote(note, 2.6, 0.045);
+      if (Math.random() > 0.65) {
+        setTimeout(() => playMusicBoxNote(note * 1.5, 2.2, 0.025), 420);
+      }
+    }, 1150);
+  }
+
+  // 2. Three.js 3D 씬 초기화
+  const container = document.getElementById('canvas-container');
+  const scene = new THREE.Scene();
+
+  const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.5, 600);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  container.appendChild(renderer.domElement);
+
+  // 조명 세팅
+  const hemiLight = new THREE.HemisphereLight(0xfffbeb, 0x334155, 0.85);
+  scene.add(hemiLight);
+
+  const dirLight = new THREE.DirectionalLight(0xfff3c4, 1.15);
+  dirLight.position.set(60, 110, 50);
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.width = 2048;
+  dirLight.shadow.mapSize.height = 2048;
+  dirLight.shadow.camera.near = 10;
+  dirLight.shadow.camera.far = 320;
+  const d = 140;
+  dirLight.shadow.camera.left = -d;
+  dirLight.shadow.camera.right = d;
+  dirLight.shadow.camera.top = d;
+  dirLight.shadow.camera.bottom = -d;
+  scene.add(dirLight);
+
+  // 3. 시간대 테마 (오후 / 노을 / 밤산책)
+  const timeModes = [
+    {
+      name: '☀️ 따스한 오후',
+      sky: 0x93c5fd,
+      fog: 0xbfdbfe,
+      hemiSky: 0xe0f2fe,
+      hemiGround: 0x4d7c0f,
+      hemiInt: 0.9,
+      sunColor: 0xfffbeb,
+      sunInt: 1.15,
+      winEmissive: 0x1e293b,
+      lampIntensity: 0
+    },
+    {
+      name: '🌅 감성 노을',
+      sky: 0xfb923c,
+      fog: 0xfdba74,
+      hemiSky: 0xfed7aa,
+      hemiGround: 0x3f2e3e,
+      hemiInt: 0.78,
+      sunColor: 0xf97316,
+      sunInt: 1.25,
+      winEmissive: 0xfde047,
+      lampIntensity: 0.8
+    },
+    {
+      name: '🌙 별빛 밤산책',
+      sky: 0x0f172a,
+      fog: 0x1e293b,
+      hemiSky: 0x38bdf8,
+      hemiGround: 0x0f172a,
+      hemiInt: 0.55,
+      sunColor: 0x93c5fd,
+      sunInt: 0.45,
+      winEmissive: 0xfef08a,
+      lampIntensity: 1.4
+    }
+  ];
+  let currentTimeIdx = 0;
+
+  // 창문/가로등 재질 참조 저장
+  const heroWindowMats = [];
+  const normalWindowMats = [];
+  const streetLampBulbs = [];
+
+  function applyTimeMode(idx) {
+    const m = timeModes[idx];
+    scene.background = new THREE.Color(m.sky);
+    scene.fog = new THREE.FogExp2(m.fog, 0.0042);
+    hemiLight.color.setHex(m.hemiSky);
+    hemiLight.groundColor.setHex(m.hemiGround);
+    hemiLight.intensity = m.hemiInt;
+    dirLight.color.setHex(m.sunColor);
+    dirLight.intensity = m.sunInt;
+
+    heroWindowMats.forEach(mat => {
+      mat.emissive.setHex(idx === 0 ? 0xfef08a : 0xfacc15);
+      mat.emissiveIntensity = idx === 0 ? 0.25 : 0.85;
+    });
+    normalWindowMats.forEach(mat => {
+      mat.emissive.setHex(m.winEmissive);
+      mat.emissiveIntensity = idx === 0 ? 0.05 : 0.65;
+    });
+    streetLampBulbs.forEach(mat => {
+      mat.emissiveIntensity = m.lampIntensity;
+    });
+    document.getElementById('btn-time').textContent = m.name;
+  }
+
+  // 4. 지형, 도로, 1호선 철도 건설
+  function createWorldTerrain() {
+    // 푸른 잔디 대지
+    const groundGeo = new THREE.PlaneGeometry(420, 320);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.9 });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // 메인 산책로 및 차도 (서쪽 용호고 <-> 중앙 2-2·3·4단지 <-> 동쪽 당정역)
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85 });
+    const mainRoad = new THREE.Mesh(new THREE.BoxGeometry(225, 0.12, 12), roadMat);
+    mainRoad.position.set(10, 0.06, 8);
+    mainRoad.receiveShadow = true;
+    scene.add(mainRoad);
+
+    // 단지 연결 남북 산책길들
+    [-82, -22, 26, 68, 102].forEach(rx => {
+      const subRoad = new THREE.Mesh(new THREE.BoxGeometry(8, 0.12, 95), roadMat);
+      subRoad.position.set(rx, 0.06, 5);
+      subRoad.receiveShadow = true;
+      scene.add(subRoad);
+    });
+
+    // 당동체육공원 잔디 & 연못
+    const parkLawn = new THREE.Mesh(
+      new THREE.BoxGeometry(46, 0.18, 42),
+      new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.9 })
+    );
+    parkLawn.position.set(-64, 0.09, 36);
+    parkLawn.receiveShadow = true;
+    scene.add(parkLawn);
+
+    const pond = new THREE.Mesh(
+      new THREE.CylinderGeometry(9, 9, 0.25, 24),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.2, metalness: 0.1 })
+    );
+    pond.position.set(-64, 0.14, 38);
+    scene.add(pond);
+
+    // 동쪽 끝 1호선 철길
+    const ballast = new THREE.Mesh(
+      new THREE.BoxGeometry(14, 0.2, 260),
+      new THREE.MeshStandardMaterial({ color: 0x334155 })
+    );
+    ballast.position.set(126, 0.1, 0);
+    scene.add(ballast);
+
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.7, roughness: 0.3 });
+    [-2.2, 2.2].forEach(offset => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.35, 260), railMat);
+      rail.position.set(126 + offset, 0.25, 0);
+      scene.add(rail);
+    });
+  }
+
+  // 스타일리시 나무 & 가로등 헬퍼
+  function addTree(x, z, scale = 1, isCherry = false) {
+    const group = new THREE.Group();
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35 * scale, 0.5 * scale, 2.6 * scale, 8),
+      new THREE.MeshStandardMaterial({ color: 0x78350f })
+    );
+    trunk.position.y = 1.3 * scale;
+    trunk.castShadow = true;
+    group.add(trunk);
+
+    const leafColor = isCherry ? 0xfbcfe8 : (Math.random() > 0.5 ? 0x22c55e : 0x16a34a);
+    const crown = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(2.1 * scale, 1),
+      new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.8 })
+    );
+    crown.position.y = 3.6 * scale;
+    crown.castShadow = true;
+    group.add(crown);
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+  }
+
+  function addStreetLamp(x, z) {
+    const group = new THREE.Group();
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.16, 5.2, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b })
+    );
+    pole.position.y = 2.6;
+    group.add(pole);
+
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfef9c3,
+      emissive: 0xfde047,
+      emissiveIntensity: 0
+    });
+    streetLampBulbs.push(bulbMat);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 12), bulbMat);
+    bulb.position.y = 5.3;
+    group.add(bulb);
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+  }
+
+  // 벤치 데이터 (휴식 상호작용 가능)
+  const benches = [];
+  function addBench(x, z, rotY = 0, spotName = '산책로 벤치') {
+    const group = new THREE.Group();
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.18, 0.9), woodMat);
+    seat.position.y = 0.75;
+    seat.castShadow = true;
+    group.add(seat);
+
+    const back = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 0.16), woodMat);
+    back.position.set(0, 1.25, -0.38);
+    back.rotation.x = -0.15;
+    back.castShadow = true;
+    group.add(back);
+
+    [-1.1, 1.1].forEach(lx => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.75, 0.85), legMat);
+      leg.position.set(lx, 0.37, 0);
+      group.add(leg);
+    });
+
+    group.position.set(x, 0, z);
+    group.rotation.y = rotY;
+    scene.add(group);
+    benches.push({ x, z, rotY, spotName });
+  }
+
+  // 5. 주요 건물 및 당동주공 2-2단지(대표아파트) 건설
+  const labelTargets = [];
+
+  function createApartmentTower(x, z, w, h, d, isHero = false) {
+    const group = new THREE.Group();
+
+    // 건물 본체
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: isHero ? 0xfefce8 : 0xe2e8f0,
+      roughness: 0.65
+    });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+    body.position.y = h / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    // 포인트 컬러 띠 & 옥상 스카이라인
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: isHero ? 0xf59e0b : 0x64748b,
+      metalness: isHero ? 0.4 : 0.1,
+      roughness: 0.4
+    });
+    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 1.2, d + 0.5), accentMat);
+    roofTrim.position.y = h + 0.4;
+    group.add(roofTrim);
+
+    // 창문 배열
+    const winMat = new THREE.MeshStandardMaterial({
+      color: isHero ? 0xfef08a : 0x94a3b8,
+      emissive: isHero ? 0xfacc15 : 0x1e293b,
+      emissiveIntensity: isHero ? 0.3 : 0.05
+    });
+    if (isHero) heroWindowMats.push(winMat);
+    else normalWindowMats.push(winMat);
+
+    const floors = Math.floor(h / 2.6);
+    for (let f = 1; f < floors; f++) {
+      for (let col = -1; col <= 1; col += 2) {
+        const winFront = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.2), winMat);
+        winFront.position.set(col * (w * 0.24), f * 2.5, d / 2 + 0.05);
+        group.add(winFront);
+
+        const winBack = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.2), winMat);
+        winBack.position.set(col * (w * 0.24), f * 2.5, -d / 2 - 0.05);
+        winBack.rotation.y = Math.PI;
+        group.add(winBack);
+      }
+    }
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+    return group;
+  }
+
+  function buildDangDongLandmarks() {
+    // [주인공] 당동주공 2-2단지 (당동 대표아파트)
+    const heroPlaza = new THREE.Mesh(
+      new THREE.BoxGeometry(44, 0.22, 46),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.75 })
+    );
+    heroPlaza.position.set(-22, 0.11, -24);
+    heroPlaza.receiveShadow = true;
+    scene.add(heroPlaza);
+
+    // 2-2단지 명품 황금 문주 (게이트)
+    const gateMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.5, roughness: 0.3 });
+    [-5.5, 5.5].forEach(gx => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.6, 6.2, 2.2), gateMat);
+      pillar.position.set(-22 + gx, 3.1, -1);
+      pillar.castShadow = true;
+      scene.add(pillar);
+    });
+    const gateTop = new THREE.Mesh(new THREE.BoxGeometry(14.5, 1.6, 2.6), gateMat);
+    gateTop.position.set(-22, 6.6, -1);
+    gateTop.castShadow = true;
+    scene.add(gateTop);
+
+    // 2-2단지 4개 동 + 스카이 브릿지 + 왕관 심볼
+    createApartmentTower(-34, -16, 9.5, 24, 6.5, true);
+    createApartmentTower(-10, -16, 9.5, 24, 6.5, true);
+    createApartmentTower(-34, -36, 9.5, 27, 6.5, true);
+    createApartmentTower(-10, -36, 9.5, 27, 6.5, true);
+
+    const skyBridge = new THREE.Mesh(new THREE.BoxGeometry(18, 1.8, 3.4), gateMat);
+    skyBridge.position.set(-22, 18, -36);
+    scene.add(skyBridge);
+
+    // 중앙 힐링 분수대
+    const fountainBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2, 4.6, 0.7, 24),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc })
+    );
+    fountainBase.position.set(-22, 0.45, -24);
+    scene.add(fountainBase);
+
+    const fountainWater = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.7, 3.7, 0.75, 24),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.3 })
+    );
+    fountainWater.position.set(-22, 0.48, -24);
+    scene.add(fountainWater);
+
+    labelTargets.push({
+      pos: new THREE.Vector3(-22, 31, -26),
+      text: '👑 당동주공 2-2단지 (당동 대표아파트)',
+      isHero: true
+    });
+
+    // 당동주공 3단지
+    createApartmentTower(18, 26, 9, 19, 6, false);
+    createApartmentTower(34, 26, 9, 19, 6, false);
+    createApartmentTower(26, 42, 9, 19, 6, false);
+    labelTargets.push({
+      pos: new THREE.Vector3(26, 22, 32),
+      text: '🏢 당동주공 3단지',
+      isHero: false
+    });
+
+    // 당동주공 4단지
+    createApartmentTower(60, -16, 9, 20, 6, false);
+    createApartmentTower(76, -16, 9, 20, 6, false);
+    createApartmentTower(68, -33, 9, 20, 6, false);
+    labelTargets.push({
+      pos: new THREE.Vector3(68, 23, -22),
+      text: '🏢 당동주공 4단지',
+      isHero: false
+    });
+
+    // 서쪽: 용호고등학교
+    const schoolMain = new THREE.Mesh(
+      new THREE.BoxGeometry(26, 12, 9),
+      new THREE.MeshStandardMaterial({ color: 0xfef2f2, roughness: 0.7 })
+    );
+    schoolMain.position.set(-86, 6, -24);
+    schoolMain.castShadow = true;
+    scene.add(schoolMain);
+
+    const schoolRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(27, 1.2, 10),
+      new THREE.MeshStandardMaterial({ color: 0x1d4ed8 })
+    );
+    schoolRoof.position.set(-86, 12.5, -24);
+    scene.add(schoolRoof);
+
+    const schoolField = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 0.16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.95 })
+    );
+    schoolField.position.set(-86, 0.08, -9);
+    scene.add(schoolField);
+
+    labelTargets.push({
+      pos: new THREE.Vector3(-86, 16, -24),
+      text: '🏫 용호고등학교 (명문 학군)',
+      isHero: false
+    });
+
+    // 남서쪽: 당동체육공원 라벨
+    labelTargets.push({
+      pos: new THREE.Vector3(-64, 7, 38),
+      text: '🌳 당동체육공원 힐링숲',
+      isHero: false
+    });
+
+    // 동쪽: 당정역 (1호선)
+    const stationBuilding = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 11, 28),
+      new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.5 })
+    );
+    stationBuilding.position.set(112, 5.5, 4);
+    stationBuilding.castShadow = true;
+    scene.add(stationBuilding);
+
+    const stationRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(19, 1.2, 31),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8 })
+    );
+    stationRoof.position.set(112, 11.4, 4);
+    scene.add(stationRoof);
+
+    labelTargets.push({
+      pos: new THREE.Vector3(112, 15.5, 4),
+      text: '🚉 당정역 (1호선 역세권)',
+      isHero: false
+    });
+
+    // 벤치 & 가로수 & 가로등 배치
+    addBench(-16, -22, -Math.PI / 2, '2-2단지 중앙 분수정원 벤치');
+    addBench(-28, -22, Math.PI / 2, '2-2단지 명품산책로 벤치');
+    addBench(-56, 34, -Math.PI / 4, '당동체육공원 연못 벤치');
+    addBench(-72, 42, Math.PI / 3, '당동체육공원 숲속 벤치');
+    addBench(26, 17, 0, '주공 3단지 쉼터 벤치');
+    addBench(98, 15, -Math.PI / 2, '당정역 앞 광장 벤치');
+
+    for (let x = -90; x <= 100; x += 18) {
+      addTree(x, 16, 1.0, x < -45);
+      addTree(x, -1, 0.95, x < -45);
+      addStreetLamp(x + 9, 14.5);
+    }
+    // 체육공원 나무들
+    addTree(-52, 24, 1.25, false);
+    addTree(-76, 26, 1.3, true);
+    addTree(-54, 50, 1.2, false);
+    addTree(-75, 48, 1.15, false);
+  }
+
+  createWorldTerrain();
+  buildDangDongLandmarks();
+
+  // 1호선 전철 3D 모델
+  const trainGroup = new THREE.Group();
+  const trainBody = new THREE.Mesh(
+    new THREE.BoxGeometry(3.4, 3.6, 36),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 })
+  );
+  trainBody.position.y = 2.1;
+  trainGroup.add(trainBody);
+
+  const trainStripe = new THREE.Mesh(
+    new THREE.BoxGeometry(3.52, 0.9, 36.1),
+    new THREE.MeshStandardMaterial({ color: 0x2563eb })
+  );
+  trainStripe.position.y = 2.0;
+  trainGroup.add(trainStripe);
+  trainGroup.position.set(126, 0, -140);
+  scene.add(trainGroup);
+
+  // 6. 3D 캐릭터 생성 (부드러운 로우폴리 아바타)
+  const avatar = new THREE.Group();
+  const bodyMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.55, 0.7, 1.5, 16),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 })
+  );
+  bodyMesh.position.y = 1.1;
+  bodyMesh.castShadow = true;
+  avatar.add(bodyMesh);
+
+  const headMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.58, 18, 18),
+    new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.6 })
+  );
+  headMesh.position.y = 2.35;
+  headMesh.castShadow = true;
+  avatar.add(headMesh);
+
+  // 귀여운 모자 포인트
+  const capMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.6, 0.62, 0.28, 16),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b })
+  );
+  capMesh.position.y = 2.78;
+  avatar.add(capMesh);
+
+  // 캐릭터 바닥 은은한 링
+  const auraRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.85, 1.08, 24),
+    new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+  );
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.y = 0.08;
+  avatar.add(auraRing);
+
+  // 시작 위치: 당동주공 2-2단지 중앙 광장 앞
+  avatar.position.set(-22, 0, -10);
+  scene.add(avatar);
+
+  // 7. 소원 풍등(Wish Lanterns) & 힐링 파티클
+  const lanterns = [];
+  let wishCount = 0;
+  const wishQuotes = [
+    '👑 당동주공 2-2단지, 당동 최고 대표아파트 떡상 기원!',
+    '✨ 용호고 학세권·당동체육공원 품은 2-2단지의 빛나는 내일!',
+    '🏮 우리 가족 모두 건강하고 평온한 날들만 가득하길!',
+    '🌟 군포시 당동 대장주 주공 2-2단지 신고가 행진 기원!'
+  ];
+
+  const toastEl = document.getElementById('toast-msg');
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3800);
+  }
+
+  function releaseWishLantern() {
+    const lGroup = new THREE.Group();
+    const lMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xf97316,
+      emissiveIntensity: 1.15,
+      transparent: true,
+      opacity: 0.92
+    });
+    const lanternMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.42, 1.15, 12), lMat);
+    lGroup.add(lanternMesh);
+
+    lGroup.position.set(
+      avatar.position.x + (Math.random() - 0.5) * 1.6,
+      3.2,
+      avatar.position.z + (Math.random() - 0.5) * 1.6
+    );
+    scene.add(lGroup);
+
+    lanterns.push({
+      mesh: lGroup,
+      speedY: 0.045 + Math.random() * 0.025,
+      swayOffset: Math.random() * Math.PI * 2,
+      life: 700
+    });
+
+    wishCount++;
+    document.getElementById('wish-count').textContent = `소원 풍등 ${wishCount}개 ✨`;
+    playMusicBoxNote(523.25, 1.8, 0.08);
+    setTimeout(() => playMusicBoxNote(659.25, 2.2, 0.08), 160);
+    showToast(wishQuotes[(wishCount - 1) % wishQuotes.length]);
+  }
+  document.getElementById('btn-lantern').addEventListener('click', releaseWishLantern);
+
+  // 배경 반딧불이 / 꽃잎 부유 파티클
+  const ambientParticles = [];
+  const pGeo = new THREE.SphereGeometry(0.16, 6, 6);
+  const pMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.75 });
+  for (let i = 0; i < 90; i++) {
+    const pm = new THREE.Mesh(pGeo, pMat);
+    pm.position.set(
+      (Math.random() - 0.5) * 210,
+      1.2 + Math.random() * 14,
+      (Math.random() - 0.5) * 120
+    );
+    scene.add(pm);
+    ambientParticles.push({
+      mesh: pm,
+      phase: Math.random() * Math.PI * 2,
+      baseY: pm.position.y
+    });
+  }
+
+  // 8. 벤치 휴식 기능
+  let isSitting = false;
+  function toggleSit() {
+    if (isSitting) {
+      isSitting = false;
+      bodyMesh.position.y = 1.1;
+      headMesh.position.y = 2.35;
+      capMesh.position.y = 2.78;
+      document.getElementById('btn-sit').textContent = '🪑 벤치에서 힐링 휴식';
+      showToast('산책을 다시 이어갑니다 🚶');
+      return;
+    }
+
+    // 가장 가까운 벤치 찾기 (반경 12 이내)
+    let nearest = null;
+    let bestD = 14;
+    benches.forEach(b => {
+      const d = Math.hypot(avatar.position.x - b.x, avatar.position.z - b.z);
+      if (d < bestD) { bestD = d; nearest = b; }
+    });
+
+    if (!nearest) {
+      showToast('2-2단지 정원이나 체육공원 벤치 가까이에서 눌러보세요 🪑');
+      return;
+    }
+
+    isSitting = true;
+    avatar.position.set(nearest.x, 0, nearest.z);
+    avatar.rotation.y = nearest.rotY;
+    bodyMesh.position.y = 0.85;
+    headMesh.position.y = 2.05;
+    capMesh.position.y = 2.48;
+    document.getElementById('btn-sit').textContent = '🚶 일어나서 산책하기';
+    playMusicBoxNote(392.0, 2.4, 0.06);
+    showToast(`🌿 ${nearest.spotName}에 앉아 여유롭게 풍경을 감상합니다...`);
+  }
+  document.getElementById('btn-sit').addEventListener('click', toggleSit);
+
+  // 9. 카메라 360° 오빗 & 입력 컨트롤 (PC + 모바일 멀티터치)
+  let camYaw = 0;          // 수평 회전 각도
+  let camPitch = 0.42;     // 수직 각도
+  let camDist = 22;        // 카메라 거리
+
+  const keys = {};
+  window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Space') { e.preventDefault(); releaseWishLantern(); }
+    if (e.code === 'KeyR') toggleSit();
+  });
+  window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+  // 마우스 드래그 시점 회전 & 휠 줌
+  let isMouseDragging = false;
+  let lastMouseX = 0, lastMouseY = 0;
+  renderer.domElement.addEventListener('mousedown', e => {
+    isMouseDragging = true;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+  });
+  window.addEventListener('mousemove', e => {
+    if (!isMouseDragging) return;
+    camYaw -= (e.clientX - lastMouseX) * 0.0065;
+    camPitch = Math.max(0.16, Math.min(1.15, camPitch + (e.clientY - lastMouseY) * 0.005));
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+  });
+  window.addEventListener('mouseup', () => { isMouseDragging = false; });
+  window.addEventListener('wheel', e => {
+    camDist = Math.max(10, Math.min(48, camDist + e.deltaY * 0.015));
+  }, { passive: true });
+
+  // 모바일 조이스틱 (좌측) & 화면 터치 카메라 회전 (우측/배경)
+  const joyZone = document.getElementById('joystick-zone');
+  const joyKnob = document.getElementById('joystick-knob');
+  let joyTouchId = null;
+  let joyVec = { x: 0, y: 0 };
+
+  function updateJoystick(clientX, clientY) {
+    const rect = joyZone.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const maxR = 38;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    joyVec.x = dx / maxR;
+    joyVec.y = dy / maxR;
+  }
+
+  joyZone.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    updateJoystick(t.clientX, t.clientY);
+  }, { passive: false });
+
+  joyZone.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === joyTouchId) updateJoystick(t.clientX, t.clientY);
+    }
+  }, { passive: false });
+
+  function resetJoystick(e) {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === joyTouchId) {
+        joyTouchId = null;
+        joyVec = { x: 0, y: 0 };
+        joyKnob.style.transform = 'translate(0px, 0px)';
+      }
+    }
+  }
+  joyZone.addEventListener('touchend', resetJoystick);
+  joyZone.addEventListener('touchcancel', resetJoystick);
+
+  // 배경 터치로 카메라 360도 회전
+  let camTouchId = null;
+  let lastTouchX = 0, lastTouchY = 0;
+  renderer.domElement.addEventListener('touchstart', e => {
+    if (camTouchId === null && e.changedTouches.length > 0) {
+      const t = e.changedTouches[0];
+      camTouchId = t.identifier;
+      lastTouchX = t.clientX;
+      lastTouchY = t.clientY;
+    }
+  }, { passive: true });
+
+  renderer.domElement.addEventListener('touchmove', e => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === camTouchId) {
+        camYaw -= (t.clientX - lastTouchX) * 0.0075;
+        camPitch = Math.max(0.16, Math.min(1.15, camPitch + (t.clientY - lastTouchY) * 0.0055));
+        lastTouchX = t.clientX;
+        lastTouchY = t.clientY;
+      }
+    }
+  }, { passive: true });
+
+  renderer.domElement.addEventListener('touchend', e => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === camTouchId) camTouchId = null;
+    }
+  });
+
+  // UI 버튼 이벤트
+  document.getElementById('btn-time').addEventListener('click', () => {
+    currentTimeIdx = (currentTimeIdx + 1) % timeModes.length;
+    applyTimeMode(currentTimeIdx);
+  });
+
+  document.getElementById('btn-bgm').addEventListener('click', () => {
+    bgmEnabled = !bgmEnabled;
+    document.getElementById('btn-bgm').textContent = `🎵 힐링 오르골: ${bgmEnabled ? 'ON' : 'OFF'}`;
+    if (bgmEnabled) {
+      initAudio();
+      playMusicBoxNote(523.25, 1.8, 0.06);
+    }
+  });
+
+  document.getElementById('enter-btn').addEventListener('click', () => {
+    document.getElementById('intro-modal').style.display = 'none';
+    initAudio();
+    startHealingBGM();
+    playMusicBoxNote(523.25, 2.0, 0.07);
+    showToast('👑 당동주공 2-2단지 중앙 광장에 오신 것을 환영합니다!');
+  });
+
+  // 현재 위치 구역 안내 텍스트 업데이트
+  const locationHintEl = document.getElementById('location-hint');
+  function updateLocationHint() {
+    const x = avatar.position.x;
+    const z = avatar.position.z;
+    if (x < -72 && z < 10) locationHintEl.textContent = '🏫 용호고등학교 앞 명문 학세권 산책길';
+    else if (x < -46 && z >= 15) locationHintEl.textContent = '🌳 당동체육공원 푸른 힐링 숲길';
+    else if (x >= -46 && x <= 2) locationHintEl.textContent = '👑 당동주공 2-2단지 (당동 대표아파트 광장)';
+    else if (x > 2 && x <= 46) locationHintEl.textContent = '🏢 당동주공 3단지 숲세권 산책로';
+    else if (x > 46 && x <= 92) locationHintEl.textContent = '🏢 당동주공 4단지 역세권 거리';
+    else locationHintEl.textContent = '🚉 당정역 (1호선 초역세권 플랫폼 앞)';
+  }
+
+  // 3D 랜드마크 라벨 2D 화면 투영
+  const labelsLayer = document.getElementById('labels-layer');
+  const labelEls = labelTargets.map(item => {
+    const el = document.createElement('div');
+    el.className = 'world-label' + (item.isHero ? ' hero' : '');
+    el.textContent = item.text;
+    labelsLayer.appendChild(el);
+    return { el, pos: item.pos };
+  });
+
+  function updateLabels() {
+    const tempV = new THREE.Vector3();
+    labelEls.forEach(item => {
+      tempV.copy(item.pos);
+      tempV.project(camera);
+      if (tempV.z > 1) {
+        item.el.style.opacity = '0';
+        return;
+      }
+      const sx = (tempV.x * 0.5 + 0.5) * window.innerWidth;
+      const sy = (-tempV.y * 0.5 + 0.5) * window.innerHeight;
+      item.el.style.left = `${sx}px`;
+      item.el.style.top = `${sy}px`;
+      item.el.style.opacity = '1';
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // 10. 메인 애니메이션 루프
+  applyTimeMode(0);
+  let walkCycle = 0;
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    // 1호선 전철 부드러운 운행
+    trainGroup.position.z += 0.38;
+    if (trainGroup.position.z > 150) trainGroup.position.z = -150;
+
+    // 이동 입력 계산 (카메라 수평 각도 camYaw 기준)
+    let moveForward = -joyVec.y;
+    let moveRight = joyVec.x;
+    if (keys['KeyW'] || keys['ArrowUp']) moveForward += 1;
+    if (keys['KeyS'] || keys['ArrowDown']) moveForward -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) moveRight += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) moveRight -= 1;
+
+    const inputLen = Math.hypot(moveForward, moveRight);
+    if (inputLen > 0) {
+      if (isSitting) toggleSit(); // 움직이면 자동 기상
+      const nf = moveForward / inputLen;
+      const nr = moveRight / inputLen;
+
+      // 카메라 방향 기준 전진/우측 벡터
+      const forwardX = -Math.sin(camYaw);
+      const forwardZ = -Math.cos(camYaw);
+      const rightX = Math.cos(camYaw);
+      const rightZ = -Math.sin(camYaw);
+
+      const vx = (forwardX * nf + rightX * nr) * 0.24;
+      const vz = (forwardZ * nf + rightZ * nr) * 0.24;
+
+      avatar.position.x = Math.max(-105, Math.min(115, avatar.position.x + vx));
+      avatar.position.z = Math.max(-52, Math.min(58, avatar.position.z + vz));
+
+      // 진행 방향으로 부드럽게 회전
+      const targetAngle = Math.atan2(vx, vz);
+      avatar.rotation.y = targetAngle;
+
+      // 걷기 바운스 애니메이션
+      walkCycle += 0.18;
+      bodyMesh.position.y = 1.1 + Math.abs(Math.sin(walkCycle)) * 0.14;
+      headMesh.position.y = 2.35 + Math.abs(Math.sin(walkCycle)) * 0.16;
+      capMesh.position.y = 2.78 + Math.abs(Math.sin(walkCycle)) * 0.16;
+      updateLocationHint();
+    } else if (!isSitting) {
+      // 정지 상태 미세 호흡 모션
+      walkCycle += 0.04;
+      headMesh.position.y = 2.35 + Math.sin(walkCycle) * 0.03;
+      capMesh.position.y = 2.78 + Math.sin(walkCycle) * 0.03;
+    }
+
+    // 벤치 휴식 중일 때는 카메라가 천천히 감성적으로 회전
+    if (isSitting) {
+      camYaw += 0.0022;
+    }
+
+    // 소원 풍등 상승 애니메이션
+    for (let i = lanterns.length - 1; i >= 0; i--) {
+      const l = lanterns[i];
+      l.swayOffset += 0.03;
+      l.mesh.position.y += l.speedY;
+      l.mesh.position.x += Math.sin(l.swayOffset) * 0.02;
+      l.life--;
+      if (l.life <= 0) {
+        scene.remove(l.mesh);
+        lanterns.splice(i, 1);
+      }
+    }
+
+    // 반딧불이/꽃잎 부유 애니메이션
+    ambientParticles.forEach(p => {
+      p.phase += 0.02;
+      p.mesh.position.y = p.baseY + Math.sin(p.phase) * 0.6;
+    });
+
+    // 3인칭 카메라 위치 계산
+    const targetLook = new THREE.Vector3(avatar.position.x, avatar.position.y + 2.2, avatar.position.z);
+    const camX = targetLook.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist;
+    const camY = Math.max(1.8, targetLook.y + Math.sin(camPitch) * camDist);
+    const camZ = targetLook.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist;
+
+    camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.14);
+    camera.lookAt(targetLook);
+
+    updateLabels();
+    renderer.render(scene, camera);
+  }
+
+  animate();
+})();
+</script>
+</body>
+</html>
