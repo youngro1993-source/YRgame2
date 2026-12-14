@@ -3,130 +3,159 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>당동 대표아파트 메타버스 : 주공 2-2단지 대장주 프로젝트</title>
+<title>당동 3D 힐링 메타버스 : 주공 2-2단지 대표아파트 산책</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
   body {
-    background: #0f172a;
-    color: #f8fafc;
-    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
     overflow: hidden;
     width: 100vw;
     height: 100vh;
+    background: #0f172a;
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+    touch-action: none;
   }
-  canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
+  #canvas-container {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
   }
 
-  /* 상단 부동산 시세 전광판 HUD */
-  #hud-top {
+  /* 3D 공간 위 떠다니는 랜드마크 이름표 */
+  #labels-layer {
     position: fixed;
-    top: 10px;
+    inset: 0;
+    pointer-events: none;
+    z-index: 4;
+    overflow: hidden;
+  }
+  .world-label {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    backdrop-filter: blur(6px);
+    background: rgba(15, 23, 42, 0.72);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    transition: opacity 0.2s;
+  }
+  .world-label.hero {
+    background: linear-gradient(135deg, rgba(250, 204, 21, 0.92), rgba(245, 158, 11, 0.92));
+    color: #0f172a;
+    font-size: 13px;
+    font-weight: 900;
+    border: 1.5px solid #fef9c3;
+    box-shadow: 0 0 18px rgba(250, 204, 21, 0.55);
+  }
+
+  /* 상단 감성 HUD */
+  #top-bar {
+    position: fixed;
+    top: 14px;
     left: 50%;
     transform: translateX(-50%);
-    width: min(96vw, 780px);
-    background: rgba(15, 23, 42, 0.9);
-    backdrop-filter: blur(8px);
-    border: 1.5px solid rgba(250, 204, 21, 0.55);
-    border-radius: 14px;
-    padding: 8px 14px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
-    z-index: 10;
-  }
-  .ticker-header {
+    width: min(94vw, 680px);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 12px;
-    color: #facc15;
-    font-weight: 800;
-    margin-bottom: 6px;
-    border-bottom: 1px solid rgba(255,255,255,0.12);
-    padding-bottom: 4px;
-  }
-  .price-grid {
-    display: grid;
-    grid-template-columns: 1.25fr 1fr 1fr 1fr;
-    gap: 6px;
-    text-align: center;
-  }
-  .price-card {
-    background: rgba(30, 41, 59, 0.9);
-    border-radius: 8px;
-    padding: 5px 4px;
-    border: 1px solid rgba(255,255,255,0.08);
-  }
-  .price-card.hero {
-    background: linear-gradient(135deg, rgba(250, 204, 21, 0.22), rgba(234, 88, 12, 0.22));
-    border: 1.5px solid #facc15;
-    box-shadow: 0 0 12px rgba(250, 204, 21, 0.25);
-  }
-  .price-card .name { font-size: 11px; color: #94a3b8; font-weight: 700; }
-  .price-card.hero .name { color: #fef08a; }
-  .price-card .val { font-size: 14px; font-weight: 800; color: #f87171; margin-top: 2px; }
-  .price-card.hero .val { font-size: 15px; color: #facc15; }
-  .price-card.point .val { color: #38bdf8; }
-
-  /* 뉴스 속보 배너 */
-  #news-banner {
-    position: fixed;
-    top: 98px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: min(92vw, 620px);
-    background: linear-gradient(90deg, #b91c1c, #ea580c);
-    color: #fff;
-    font-weight: 800;
-    font-size: 13px;
-    padding: 7px 14px;
-    border-radius: 999px;
-    border: 1px solid rgba(254, 240, 138, 0.5);
-    text-align: center;
-    box-shadow: 0 4px 16px rgba(220, 38, 38, 0.55);
-    opacity: 0;
-    transition: opacity 0.3s ease, transform 0.3s ease;
-    pointer-events: none;
-    z-index: 11;
-  }
-  #news-banner.show {
-    opacity: 1;
-    transform: translateX(-50%) translateY(4px);
-  }
-
-  /* 미니맵 */
-  #minimap-wrap {
-    position: fixed;
-    bottom: 16px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: rgba(15, 23, 42, 0.85);
-    border: 1px solid rgba(255,255,255,0.2);
-    border-radius: 10px;
-    padding: 4px;
+    gap: 10px;
+    background: rgba(15, 23, 42, 0.68);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 18px;
+    padding: 10px 16px;
+    color: #f8fafc;
     z-index: 10;
-    pointer-events: none;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
   }
-  #minimap {
-    width: 170px;
-    height: 100px;
-    display: block;
-    border-radius: 6px;
+  .title-area h2 {
+    font-size: 14px;
+    font-weight: 800;
+    color: #fde047;
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
+  .title-area p {
+    font-size: 11px;
+    color: #cbd5e1;
+    margin-top: 2px;
+  }
+  .status-pill {
+    text-align: right;
+    background: rgba(250, 204, 21, 0.14);
+    border: 1px solid rgba(250, 204, 21, 0.45);
+    padding: 6px 12px;
+    border-radius: 12px;
+  }
+  .status-pill .lbl { font-size: 10px; color: #fef08a; font-weight: 600; }
+  .status-pill .val { font-size: 14px; font-weight: 900; color: #facc15; margin-top: 1px; }
 
-  /* 모바일 & 하단 조작 UI */
+  /* 우측 상단 힐링 환경 컨트롤 (시간대 / BGM) */
+  #env-controls {
+    position: fixed;
+    top: 76px;
+    right: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 10;
+  }
+  .chip-btn {
+    background: rgba(15, 23, 42, 0.72);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #f8fafc;
+    padding: 8px 13px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+    transition: transform 0.12s, background 0.2s;
+  }
+  .chip-btn:active { transform: scale(0.95); }
+
+  /* 힐링 메시지 토스트 */
+  #toast-msg {
+    position: fixed;
+    top: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.82);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(253, 224, 71, 0.5);
+    color: #fef9c3;
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+    pointer-events: none;
+    z-index: 12;
+    text-align: center;
+    max-width: 90vw;
+  }
+  #toast-msg.show { opacity: 1; }
+
+  /* 좌측 하단 가상 조이스틱 */
   #joystick-zone {
     position: fixed;
-    bottom: 24px;
+    bottom: 26px;
     left: 24px;
-    width: 110px;
-    height: 110px;
+    width: 112px;
+    height: 112px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.08);
-    border: 2px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(6px);
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
     z-index: 15;
-    touch-action: none;
   }
   #joystick-knob {
     position: absolute;
@@ -136,91 +165,95 @@
     height: 44px;
     margin: -22px 0 0 -22px;
     border-radius: 50%;
-    background: rgba(250, 204, 21, 0.88);
-    box-shadow: 0 0 12px rgba(250, 204, 21, 0.6);
+    background: rgba(253, 224, 71, 0.9);
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
   }
 
-  #action-buttons {
+  /* 우측 하단 힐링 액션 버튼 */
+  #bottom-actions {
     position: fixed;
-    bottom: 24px;
+    bottom: 26px;
     right: 20px;
     display: flex;
     flex-direction: column;
     gap: 10px;
     z-index: 15;
   }
-  .btn-act {
-    padding: 13px 16px;
-    border-radius: 14px;
+  .action-btn {
     border: none;
-    font-weight: 800;
+    border-radius: 16px;
+    padding: 13px 16px;
     font-size: 13px;
-    color: #0f172a;
+    font-weight: 800;
     cursor: pointer;
-    box-shadow: 0 6px 16px rgba(0,0,0,0.35);
-    transition: transform 0.1s;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    transition: transform 0.12s;
   }
-  .btn-act:active { transform: scale(0.94); }
-  #btn-upgrade {
-    background: linear-gradient(135deg, #facc15, #f59e0b);
+  .action-btn:active { transform: scale(0.95); }
+  #btn-lantern {
+    background: linear-gradient(135deg, #fde047, #f59e0b);
+    color: #0f172a;
   }
-  #btn-cheer {
-    background: linear-gradient(135deg, #f87171, #ef4444);
-    color: #fff;
+  #btn-sit {
+    background: rgba(30, 41, 59, 0.85);
+    backdrop-filter: blur(8px);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.25);
   }
 
-  /* 시작 / 대표아파트 등극 모달 */
-  #modal-overlay {
+  /* 입장 안내 모달 */
+  #intro-modal {
     position: fixed;
     inset: 0;
-    background: rgba(15, 23, 42, 0.86);
-    backdrop-filter: blur(6px);
+    background: rgba(15, 23, 42, 0.76);
+    backdrop-filter: blur(8px);
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 30;
     padding: 20px;
   }
-  .modal-box {
-    background: #1e293b;
-    border: 2px solid #facc15;
-    border-radius: 20px;
-    max-width: 450px;
+  .modal-card {
+    background: rgba(30, 41, 59, 0.95);
+    border: 1.5px solid rgba(250, 204, 21, 0.55);
+    border-radius: 24px;
+    max-width: 430px;
     width: 100%;
-    padding: 24px;
+    padding: 26px;
     text-align: center;
-    box-shadow: 0 20px 40px rgba(0,0,0,0.65);
+    color: #f8fafc;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
   }
-  .modal-box h1 {
-    font-size: 21px;
-    color: #facc15;
+  .modal-card h1 {
+    font-size: 20px;
+    color: #fde047;
     margin-bottom: 10px;
-    line-height: 1.38;
+    line-height: 1.4;
   }
-  .modal-box p {
-    font-size: 14px;
+  .modal-card p {
+    font-size: 13.5px;
     color: #cbd5e1;
-    line-height: 1.6;
+    line-height: 1.65;
     margin-bottom: 16px;
   }
-  .guide-list {
-    text-align: left;
+  .controls-tip {
     background: rgba(15, 23, 42, 0.65);
+    border-radius: 14px;
     padding: 12px 14px;
-    border-radius: 12px;
-    font-size: 13px;
+    font-size: 12.5px;
+    text-align: left;
     color: #e2e8f0;
+    line-height: 1.7;
     margin-bottom: 18px;
-    line-height: 1.65;
   }
-  .modal-btn {
+  #enter-btn {
     width: 100%;
     padding: 14px;
     border: none;
-    border-radius: 12px;
-    background: linear-gradient(135deg, #facc15, #f97316);
+    border-radius: 14px;
+    background: linear-gradient(135deg, #fde047, #f59e0b);
     color: #0f172a;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 900;
     cursor: pointer;
   }
@@ -228,834 +261,41 @@
 </head>
 <body>
 
-  <!-- 상단 시세 HUD -->
-  <div id="hud-top">
-    <div class="ticker-header">
-      <span>👑 군포시 당동 대표아파트 실시간 시세판</span>
-      <span id="goal-status">목표: 주공 2-2단지 18.0억 (당동 1위 등극)</span>
+  <div id="canvas-container"></div>
+  <div id="labels-layer"></div>
+
+  <!-- 상단 정보 바 -->
+  <div id="top-bar">
+    <div class="title-area">
+      <h2>👑 당동주공 2-2단지 · 3D 힐링 산책</h2>
+      <p id="location-hint">📍 당동주공 2-2단지 중앙 명품광장</p>
     </div>
-    <div class="price-grid">
-      <div class="price-card hero">
-        <div class="name">👑 주공 2-2단지 (대표)</div>
-        <div class="val" id="price-22">5.8억 ▲</div>
-      </div>
-      <div class="price-card">
-        <div class="name">주공 3단지</div>
-        <div class="val" id="price-3">5.4억 ▲</div>
-      </div>
-      <div class="price-card">
-        <div class="name">주공 4단지</div>
-        <div class="val" id="price-4">5.2억 ▲</div>
-      </div>
-      <div class="price-card point">
-        <div class="name">호재 포인트</div>
-        <div class="val" id="hype-points">120 P</div>
-      </div>
+    <div class="status-pill">
+      <div class="lbl">2-2단지 대표아파트 기원</div>
+      <div class="val" id="wish-count">소원 풍등 0개 ✨</div>
     </div>
   </div>
 
-  <!-- 속보 배너 -->
-  <div id="news-banner">🚨 속보: 당동주공 2-2단지, 당정역~용호고 벨트 최고 대장주 급부상!</div>
-
-  <!-- 미니맵 -->
-  <div id="minimap-wrap">
-    <canvas id="minimap" width="170" height="100"></canvas>
+  <!-- 시간대 & 힐링 사운드 컨트롤 -->
+  <div id="env-controls">
+    <button class="chip-btn" id="btn-time">☀️ 따스한 오후</button>
+    <button class="chip-btn" id="btn-bgm">🎵 힐링 오르골: ON</button>
   </div>
 
-  <!-- 조이스틱 & 액션 버튼 -->
+  <div id="toast-msg">당동주공 2-2단지의 평온하고 빛나는 내일을 기원합니다 ✨</div>
+
+  <!-- 조이스틱 & 힐링 액션 -->
   <div id="joystick-zone"><div id="joystick-knob"></div></div>
-  <div id="action-buttons">
-    <button class="btn-act" id="btn-upgrade">🏢 2-2단지 특화 투자</button>
-    <button class="btn-act" id="btn-cheer">🔥 2-2단지 떡상 함성!</button>
+  <div id="bottom-actions">
+    <button class="action-btn" id="btn-lantern">🏮 2-2단지 떡상 풍등 날리기</button>
+    <button class="action-btn" id="btn-sit">🪑 벤치에서 힐링 휴식</button>
   </div>
 
-  <!-- 안내 / 엔딩 모달 -->
-  <div id="modal-overlay">
-    <div class="modal-box" id="modal-content">
-      <h1>👑 당동 대표아파트 프로젝트<br>주공 2-2단지 최고 단지 등극!</h1>
-      <p>당정역 초역세권부터 용호고등학교 명문학군까지 모든 동네 호재를 모아 <b>당동주공 2-2단지</b>를 군포시 당동 최고의 대표 랜드마크로 만드세요!</p>
-      <div class="guide-list">
-        • <b>이동</b>: 방향키(WASD) 또는 좌측 조이스틱<br>
-        • <b>호재 수집</b>: 용호고(명문학군), 당정역(역세권), 황금두꺼비 획득 시 <b>2-2단지 대장주 보너스</b> 적용!<br>
-        • <b>대표단지 진화</b>: <b>2-2단지</b> 앞 황금 존에서 투자하면 <b>명품 문주·스카이브릿지·황금왕관</b>이 건설됩니다!<br>
-        • <b>떡상 함성 (Space)</b>: 주변 호재를 싹 끌어모으고 시세 부스트!
-      </div>
-      <button class="modal-btn" id="start-btn">당동주공 2-2단지 떡상 시작 🚀</button>
-    </div>
-  </div>
-
-  <canvas id="gameCanvas"></canvas>
-
-<script>
-(() => {
-  const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d');
-  const miniCanvas = document.getElementById('minimap');
-  const mctx = miniCanvas.getContext('2d');
-
-  let W = window.innerWidth;
-  let H = window.innerHeight;
-  function resize() {
-    W = canvas.width = window.innerWidth;
-    H = canvas.height = window.innerHeight;
-  }
-  window.addEventListener('resize', resize);
-  resize();
-
-  // 웹 오디오 효과음 생성기
-  let audioCtx = null;
-  function playTone(freq, type = 'sine', duration = 0.15, vol = 0.12) {
-    try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + duration);
-    } catch (e) {}
-  }
-
-  // 월드 설정 (서쪽: 용호고 ~ 중앙: 주공 2-2·3·4단지 ~ 동쪽: 당정역)
-  const WORLD = { w: 2200, h: 1300 };
-
-  // 플레이어 (2-2단지 앞에서 시작)
-  const player = {
-    x: 695,
-    y: 940,
-    r: 18,
-    speed: 4.6,
-    points: 120,
-    cheerTimer: 0,
-    speech: '당동 대표아파트는 주공 2-2단지!',
-    speechTimer: 200
-  };
-
-  // 단지 데이터 (2-2단지가 주인공 대표 단지!)
-  const complexes = [
-    {
-      id: '2-2',
-      isHero: true,
-      name: '당동주공 2-2단지',
-      badge: '★ 당동 대표 대장주 ★',
-      sub: '용호고 초품아·쾌적 주거환경 1위',
-      x: 520, y: 615, w: 340, h: 255,
-      price: 5.8,
-      level: 1,
-      cost: 100,
-      padX: 690, padY: 910
-    },
-    {
-      id: '3',
-      isHero: false,
-      name: '당동주공 3단지',
-      badge: '중앙 숲세권 단지',
-      sub: '당동 주거벨트 핵심 파트너',
-      x: 945, y: 725, w: 275, h: 230,
-      price: 5.4,
-      level: 1,
-      cost: 110,
-      padX: 1082, padY: 990
-    },
-    {
-      id: '4',
-      isHero: false,
-      name: '당동주공 4단지',
-      badge: '당정역 인접 단지',
-      sub: '1호선 역세권 동반 상승',
-      x: 1315, y: 645, w: 275, h: 230,
-      price: 5.2,
-      level: 1,
-      cost: 110,
-      padX: 1452, padY: 910
-    }
-  ];
-
-  const landmarks = [
-    {
-      name: '용호고등학교',
-      sub: '2-2단지 바로 옆 명문학군!',
-      x: 130, y: 420, w: 280, h: 230,
-      bg: '#1e3a8a', border: '#60a5fa', icon: '🏫'
-    },
-    {
-      name: '당동체육공원',
-      sub: '2-2단지 앞마당 힐링 숲세권',
-      x: 220, y: 820, w: 230, h: 190,
-      bg: '#14532d', border: '#4ade80', icon: '🌳'
-    },
-    {
-      name: '당정역 (1호선)',
-      sub: '서울 직통 초역세권 교통허브',
-      x: 1780, y: 460, w: 230, h: 420,
-      bg: '#312e81', border: '#a78bfa', icon: '🚉'
-    }
-  ];
-
-  // 1호선 전철
-  const train = { x: 2045, y: -300, w: 46, h: 320, speed: 6 };
-
-  // 호재 아이템
-  const items = [];
-  const itemTypes = [
-    { type: 'school', label: '용호고 명문학군 (2-2단지 특급수혜)', color: '#3b82f6', pts: 55, boost: 0.25, xRange: [150, 560], yRange: [380, 780] },
-    { type: 'station', label: '당정역 급행호재', color: '#a855f7', pts: 45, boost: 0.18, xRange: [1620, 1950], yRange: [380, 950] },
-    { type: 'road', label: '주거환경·리모델링 대호재', color: '#facc15', pts: 35, boost: 0.14, xRange: [450, 1680], yRange: [480, 1080] },
-    { type: 'toad', label: '황금 두꺼비 (2-2단지 대박기운!)', color: '#f97316', pts: 130, boost: 0.45, xRange: [280, 1850], yRange: [350, 1100] }
-  ];
-
-  function spawnItem() {
-    const t = itemTypes[Math.floor(Math.random() * itemTypes.length)];
-    const x = t.xRange[0] + Math.random() * (t.xRange[1] - t.xRange[0]);
-    const y = t.yRange[0] + Math.random() * (t.yRange[1] - t.yRange[0]);
-    items.push({
-      ...t,
-      x, y,
-      r: t.type === 'toad' ? 16 : 11,
-      bob: Math.random() * Math.PI * 2
-    });
-  }
-  for (let i = 0; i < 25; i++) spawnItem();
-
-  // 동네 NPC 주민들 (2-2단지 찬양 대사)
-  const npcs = [
-    { name: '공인중개사 박소장', x: 880, y: 580, dx: 0.85, dy: 0, minX: 600, maxX: 1350, color: '#f59e0b', msg: '요즘 당동에서 제일 귀한 대장 매물은 무조건 주공 2-2단지입니다!' },
-    { name: '용호고 수험생', x: 440, y: 560, dx: 0.8, dy: 0, minX: 260, maxX: 560, color: '#38bdf8', msg: '용호고 코앞이라 2-2단지 학부모님들 선호도가 압도적이에요!' },
-    { name: '2-2단지 입주민 대표', x: 690, y: 965, dx: 0.75, dy: 0, minX: 500, maxX: 880, color: '#facc15', msg: '우리 2-2단지 문주랑 스카이브릿지 올리면 당동 1등 확정입니다!' },
-    { name: '당정역 직장인', x: 1690, y: 650, dx: 0, dy: 0.9, minY: 480, maxY: 880, color: '#c084fc', msg: '당정역 교통 호재까지 더해져서 2-2단지가 날개를 달았네요!' }
-  ];
-
-  // 플로팅 텍스트 & 파티클
-  const floatTexts = [];
-  const particles = [];
-  function addFloatText(x, y, text, color = '#facc15') {
-    floatTexts.push({ x, y, text, color, life: 80 });
-  }
-  function addBurst(x, y, color, count = 20) {
-    for (let i = 0; i < count; i++) {
-      const a = (Math.PI * 2 * i) / count + Math.random() * 0.3;
-      const sp = 1.5 + Math.random() * 3.8;
-      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, color, life: 48 });
-    }
-  }
-
-  // 속보 배너
-  const newsBanner = document.getElementById('news-banner');
-  let newsTimeout = null;
-  const newsList = [
-    '🚨 속보: 당동주공 2-2단지, 군포시 당동 대표 대장주 아파트로 공식 등극!',
-    '🔥 호재: 용호고 명문학군 + 당동체육공원 품은 2-2단지 매수 문의 폭주!',
-    '📈 리포트: 당동주공 2-2단지, 3·4단지 견인하며 당동 시세 리더로 자리매김!',
-    '👑 경축: 황금 두꺼비 출현! 주공 2-2단지 신고가 행진 가속화!'
-  ];
-  function triggerNews(customMsg = null) {
-    newsBanner.textContent = customMsg || newsList[Math.floor(Math.random() * newsList.length)];
-    newsBanner.classList.add('show');
-    clearTimeout(newsTimeout);
-    newsTimeout = setTimeout(() => newsBanner.classList.remove('show'), 3800);
-  }
-
-  // 입력 처리
-  const keys = {};
-  window.addEventListener('keydown', e => {
-    keys[e.code] = true;
-    if (e.code === 'Space') doCheer();
-    if (e.code === 'KeyE' || e.code === 'Enter') tryUpgradeNearest();
-  });
-  window.addEventListener('keyup', e => { keys[e.code] = false; });
-
-  const joyZone = document.getElementById('joystick-zone');
-  const joyKnob = document.getElementById('joystick-knob');
-  let joyVec = { x: 0, y: 0 };
-  let joyActive = false;
-
-  function handleJoy(clientX, clientY) {
-    const rect = joyZone.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    let dx = clientX - cx;
-    let dy = clientY - cy;
-    const maxR = 38;
-    const dist = Math.hypot(dx, dy);
-    if (dist > maxR) {
-      dx = (dx / dist) * maxR;
-      dy = (dy / dist) * maxR;
-    }
-    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    joyVec.x = dx / maxR;
-    joyVec.y = dy / maxR;
-  }
-
-  joyZone.addEventListener('touchstart', e => {
-    e.preventDefault();
-    joyActive = true;
-    handleJoy(e.touches[0].clientX, e.touches[0].clientY);
-  }, { passive: false });
-  joyZone.addEventListener('touchmove', e => {
-    e.preventDefault();
-    if (joyActive) handleJoy(e.touches[0].clientX, e.touches[0].clientY);
-  }, { passive: false });
-  joyZone.addEventListener('touchend', () => {
-    joyActive = false;
-    joyVec = { x: 0, y: 0 };
-    joyKnob.style.transform = 'translate(0px, 0px)';
-  });
-
-  // 떡상 기원 함성
-  const cheers = [
-    '당동 대표아파트는 주공 2-2단지!',
-    '주공 2-2단지 당동 1등 대장주 가즈아!',
-    '용호고 학세권 2-2단지 최고 명품단지!',
-    '당동 랜드마크 주공 2-2단지 만세!'
-  ];
-  function doCheer() {
-    if (player.cheerTimer > 0) return;
-    player.cheerTimer = 50;
-    player.speech = cheers[Math.floor(Math.random() * cheers.length)];
-    player.speechTimer = 140;
-    playTone(523.25, 'triangle', 0.18, 0.14);
-    setTimeout(() => playTone(659.25, 'triangle', 0.22, 0.14), 80);
-    addBurst(player.x, player.y, '#facc15', 24);
-
-    // 주변 280px 내 호재 끌어당기기
-    items.forEach(it => {
-      const d = Math.hypot(it.x - player.x, it.y - player.y);
-      if (d < 280) {
-        it.x += (player.x - it.x) * 0.68;
-        it.y += (player.y - it.y) * 0.68;
-      }
-    });
-  }
-  document.getElementById('btn-cheer').addEventListener('click', doCheer);
-
-  // 가장 가까운 단지 찾기
-  function getNearestComplex() {
-    let best = null;
-    let minD = 115;
-    complexes.forEach(c => {
-      const d = Math.hypot(player.x - c.padX, player.y - c.padY);
-      if (d < minD) { minD = d; best = c; }
-    });
-    return best;
-  }
-
-  const heroMilestones = [
-    '',
-    '명품 문주(게이트) 완공',
-    '하이엔드 골드 외벽 특화',
-    '단지 내 스카이브릿지 개통',
-    '당동 최고 랜드마크 왕관 점등',
-    '군포시 절대 대장주 하이퍼 타워'
-  ];
-
-  let goalCelebrated = false;
-  function tryUpgradeNearest() {
-    const c = getNearestComplex();
-    if (!c) {
-      addFloatText(player.x, player.y - 28, '2-2단지 앞 황금 투자 패드로 이동하세요!', '#94a3b8');
-      playTone(220, 'sawtooth', 0.12, 0.08);
-      return;
-    }
-    if (player.points < c.cost) {
-      addFloatText(player.x, player.y - 28, `호재 포인트 부족! (${c.cost}P 필요)`, '#f87171');
-      playTone(200, 'sawtooth', 0.15, 0.08);
-      return;
-    }
-
-    player.points -= c.cost;
-    c.level += 1;
-
-    // 2-2단지는 대장주 프리미엄으로 상승폭이 훨씬 큼
-    const jump = c.isHero
-      ? +(1.4 + c.level * 0.45).toFixed(1)
-      : +(0.7 + c.level * 0.25).toFixed(1);
-
-    c.price = +(c.price + jump).toFixed(1);
-    c.cost = Math.round(c.cost * 1.42);
-
-    playTone(587.33, 'square', 0.15, 0.12);
-    setTimeout(() => playTone(880, 'square', 0.3, 0.15), 100);
-    addBurst(c.padX, c.padY - 40, '#facc15', c.isHero ? 38 : 22);
-
-    if (c.isHero) {
-      const feature = heroMilestones[Math.min(c.level - 1, heroMilestones.length - 1)] || '초격차 랜드마크 진화';
-      addFloatText(c.padX, c.padY - 60, `👑 2-2단지 Lv.${c.level} [${feature}] (+${jump}억!)`, '#facc15');
-      triggerNews(`👑 [당동 대표단지] 주공 2-2단지 '${feature}' 달성! 호가 ${c.price}억 돌파!`);
-    } else {
-      addFloatText(c.padX, c.padY - 55, `${c.name} Lv.${c.level} 승급 (+${jump}억)`, '#38bdf8');
-      triggerNews(`📈 ${c.name} 업그레이드 완료! (호가 ${c.price}억)`);
-    }
-    updateHUD();
-  }
-  document.getElementById('btn-upgrade').addEventListener('click', tryUpgradeNearest);
-
-  // HUD 업데이트
-  function updateHUD() {
-    const hero = complexes[0];
-    document.getElementById('price-22').textContent = `${hero.price.toFixed(1)}억 ▲`;
-    document.getElementById('price-3').textContent = `${complexes[1].price.toFixed(1)}억 ▲`;
-    document.getElementById('price-4').textContent = `${complexes[2].price.toFixed(1)}억 ▲`;
-    document.getElementById('hype-points').textContent = `${player.points} P`;
-
-    document.getElementById('goal-status').textContent = `2-2단지 ${hero.price.toFixed(1)}억 / 목표 18.0억 (당동 1위)`;
-
-    const near = getNearestComplex();
-    const upBtn = document.getElementById('btn-upgrade');
-    if (near) {
-      if (near.isHero) {
-        upBtn.textContent = `👑 2-2단지 대표 투자 (${near.cost}P)`;
-        upBtn.style.background = 'linear-gradient(135deg, #fef08a, #f59e0b)';
-      } else {
-        upBtn.textContent = `🏢 ${near.name.replace('당동', '')} 투자 (${near.cost}P)`;
-        upBtn.style.background = 'linear-gradient(135deg, #bae6fd, #38bdf8)';
-      }
-      upBtn.style.boxShadow = '0 0 18px #facc15';
-    } else {
-      upBtn.textContent = '👑 2-2단지 특화 투자';
-      upBtn.style.background = 'linear-gradient(135deg, #facc15, #f59e0b)';
-      upBtn.style.boxShadow = '0 6px 16px rgba(0,0,0,0.35)';
-    }
-
-    if (hero.price >= 18.0 && !goalCelebrated) {
-      goalCelebrated = true;
-      showVictoryModal();
-    }
-  }
-
-  function showVictoryModal() {
-    const hero = complexes[0];
-    const overlay = document.getElementById('modal-overlay');
-    const box = document.getElementById('modal-content');
-    box.innerHTML = `
-      <h1>👑 당동주공 2-2단지<br>당동 최고 대표아파트 등극! 👑</h1>
-      <p><b>당동주공 2-2단지</b>가 시세 <b>${hero.price.toFixed(1)}억</b>을 돌파하며<br>당정역~용호고 일대 모든 단지를 압도하는 <b>당동 1등 랜드마크</b>가 되었습니다!</p>
-      <div class="guide-list">
-        • <b>👑 당동주공 2-2단지 (대표 대장주)</b>: <b>${hero.price.toFixed(1)}억</b> (Lv.${hero.level})<br>
-        • 당동주공 3단지: ${complexes[1].price.toFixed(1)}억 (Lv.${complexes[1].level})<br>
-        • 당동주공 4단지: ${complexes[2].price.toFixed(1)}억 (Lv.${complexes[2].level})
-      </div>
-      <button class="modal-btn" id="continue-btn">2-2단지 무한 신고가 모드 계속하기 🔥</button>
-    `;
-    overlay.style.display = 'flex';
-    document.getElementById('continue-btn').addEventListener('click', () => {
-      overlay.style.display = 'none';
-    });
-  }
-
-  document.getElementById('start-btn').addEventListener('click', () => {
-    document.getElementById('modal-overlay').style.display = 'none';
-    playTone(523.25, 'sine', 0.2, 0.12);
-    triggerNews('👑 당동주공 2-2단지 대장주 프로젝트 시작! 동네 호재를 모아 1위 단지로 만드세요!');
-  });
-
-  // 업데이트 루프
-  function update() {
-    train.y += train.speed;
-    if (train.y > WORLD.h + 150) train.y = -360;
-
-    let vx = joyVec.x;
-    let vy = joyVec.y;
-    if (keys['ArrowLeft'] || keys['KeyA']) vx -= 1;
-    if (keys['ArrowRight'] || keys['KeyD']) vx += 1;
-    if (keys['ArrowUp'] || keys['KeyW']) vy -= 1;
-    if (keys['ArrowDown'] || keys['KeyS']) vy += 1;
-
-    const mag = Math.hypot(vx, vy);
-    if (mag > 0) {
-      vx = (vx / mag) * player.speed;
-      vy = (vy / mag) * player.speed;
-      player.x = Math.max(40, Math.min(WORLD.w - 190, player.x + vx));
-      player.y = Math.max(120, Math.min(WORLD.h - 40, player.y + vy));
-    }
-
-    if (player.cheerTimer > 0) player.cheerTimer--;
-    if (player.speechTimer > 0) player.speechTimer--;
-
-    npcs.forEach(n => {
-      if (n.dx) {
-        n.x += n.dx;
-        if (n.x < n.minX || n.x > n.maxX) n.dx *= -1;
-      }
-      if (n.dy) {
-        n.y += n.dy;
-        if (n.y < n.minY || n.y > n.maxY) n.dy *= -1;
-      }
-    });
-
-    // 호재 아이템 수집
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i];
-      it.bob += 0.07;
-      const dist = Math.hypot(player.x - it.x, player.y - it.y);
-      if (dist < player.r + it.r + 6) {
-        player.points += it.pts;
-
-        // 2-2단지가 대장주 보너스로 가장 크게 상승!
-        complexes.forEach(c => {
-          const heroBonus = c.isHero ? 1.65 : 0.75;
-          c.price = +(c.price + it.boost * heroBonus).toFixed(2);
-        });
-
-        playTone(it.type === 'toad' ? 784 : 640, 'sine', 0.14, 0.11);
-        addBurst(it.x, it.y, it.color, 16);
-        addFloatText(it.x, it.y - 14, `+${it.pts}P · 2-2단지 대장주 급등!`, it.color);
-        if (it.type === 'toad') triggerNews();
-
-        items.splice(i, 1);
-        spawnItem();
-        updateHUD();
-      }
-    }
-
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.x += p.vx;
-      p.y += p.vy;
-      p.life--;
-      if (p.life <= 0) particles.splice(i, 1);
-    }
-    for (let i = floatTexts.length - 1; i >= 0; i--) {
-      const f = floatTexts[i];
-      f.y -= 0.7;
-      f.life--;
-      if (f.life <= 0) floatTexts.splice(i, 1);
-    }
-
-    updateHUD();
-  }
-
-  // 렌더링 루프
-  function draw() {
-    ctx.clearRect(0, 0, W, H);
-
-    const camX = Math.max(0, Math.min(WORLD.w - W, player.x - W / 2));
-    const camY = Math.max(0, Math.min(WORLD.h - H, player.y - H / 2));
-
-    ctx.save();
-    ctx.translate(-camX, -camY);
-
-    // 1. 배경
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(0, 0, WORLD.w, WORLD.h);
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < WORLD.w; x += 60) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD.h); ctx.stroke();
-    }
-    for (let y = 0; y < WORLD.h; y += 60) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD.w, y); ctx.stroke();
-    }
-
-    // 2. 도로망 (용호고 <-> 2-2·3·4단지 <-> 당정역)
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(120, 520, 1680, 76);
-    ctx.fillRect(480, 990, 1220, 68);
-    ctx.fillRect(450, 520, 64, 538);
-    ctx.fillRect(880, 520, 60, 538);
-    ctx.fillRect(1240, 520, 60, 538);
-    ctx.fillRect(1620, 460, 68, 598);
-
-    ctx.strokeStyle = '#facc15';
-    ctx.setLineDash([18, 16]);
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(140, 558); ctx.lineTo(1780, 558);
-    ctx.moveTo(500, 1024); ctx.lineTo(1680, 1024);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 3. 1호선 철도 & 전철
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(2020, 0, 110, WORLD.h);
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(2050, 0); ctx.lineTo(2050, WORLD.h);
-    ctx.moveTo(2085, 0); ctx.lineTo(2085, WORLD.h);
-    ctx.stroke();
-
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.roundRect(train.x, train.y, train.w, train.h, 10);
-    ctx.fill();
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText('1호선', train.x + 7, train.y + 40);
-    ctx.fillText('당정행', train.x + 5, train.y + 160);
-
-    // 4. 랜드마크 (용호고, 당동체육공원, 당정역)
-    landmarks.forEach(lm => {
-      ctx.fillStyle = lm.bg;
-      ctx.strokeStyle = lm.border;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(lm.x, lm.y, lm.w, lm.h, 18);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`${lm.icon} ${lm.name}`, lm.x + lm.w / 2, lm.y + lm.h / 2 - 4);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '12px sans-serif';
-      ctx.fillText(lm.sub, lm.x + lm.w / 2, lm.y + lm.h / 2 + 20);
-    });
-
-    // 5. 당동주공 2-2단지(주인공), 3단지, 4단지 렌더링
-    complexes.forEach(c => {
-      // 주인공 2-2단지 황금 후광
-      if (c.isHero) {
-        ctx.save();
-        ctx.shadowColor = 'rgba(250, 204, 21, 0.55)';
-        ctx.shadowBlur = 24;
-        ctx.fillStyle = '#292524';
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 4.5;
-        ctx.beginPath();
-        ctx.roundRect(c.x, c.y, c.w, c.h, 18);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-
-        // 상단 대표아파트 리본 배지
-        ctx.fillStyle = '#facc15';
-        ctx.beginPath();
-        ctx.roundRect(c.x + 65, c.y - 16, c.w - 130, 28, 14);
-        ctx.fill();
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 13px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(c.badge, c.x + c.w / 2, c.y + 3);
-      } else {
-        ctx.fillStyle = '#1e293b';
-        ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.roundRect(c.x, c.y, c.w, c.h, 16);
-        ctx.fill();
-        ctx.stroke();
-      }
-
-      // 단지 내 아파트 동 렌더링
-      const count = 3;
-      const gap = c.isHero ? 102 : 82;
-      const bw = c.isHero ? 76 : 64;
-      for (let b = 0; b < count; b++) {
-        const bx = c.x + 26 + b * gap;
-        const bh = (c.isHero ? 82 : 70) + c.level * (c.isHero ? 10 : 7);
-        const by = c.y + 125 - bh;
-
-        if (c.isHero) {
-          ctx.fillStyle = c.level >= 3 ? '#f59e0b' : (c.level >= 2 ? '#fde047' : '#f8fafc');
-        } else {
-          ctx.fillStyle = c.level >= 3 ? '#cbd5e1' : '#94a3b8';
-        }
-        ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 6);
-        ctx.fill();
-
-        // 창문 불빛
-        ctx.fillStyle = c.isHero ? '#fef9c3' : '#334155';
-        for (let wy = by + 10; wy < by + bh - 12; wy += 14) {
-          ctx.fillRect(bx + 10, wy, 20, 7);
-          ctx.fillRect(bx + bw - 30, wy, 20, 7);
-        }
-
-        // 2-2단지 레벨 4 이상 시 옥상 황금 왕관 장식
-        if (c.isHero && c.level >= 4 && b === 1) {
-          ctx.font = '24px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('👑', bx + bw / 2, by - 6);
-        }
-      }
-
-      // 2-2단지 레벨 3 이상 시 스카이 브릿지 연결
-      if (c.isHero && c.level >= 3) {
-        ctx.fillStyle = '#facc15';
-        ctx.fillRect(c.x + 55, c.y + 62, c.w - 110, 10);
-      }
-
-      // 2-2단지 레벨 2 이상 시 명품 정문 문주(게이트)
-      if (c.isHero && c.level >= 2) {
-        ctx.fillStyle = '#b45309';
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.roundRect(c.x + 95, c.y + c.h - 24, c.w - 190, 22, 6);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#fef08a';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('THE PRESTIGE 2-2', c.x + c.w / 2, c.y + c.h - 9);
-      }
-
-      // 단지 이름 & 실시간 호가
-      ctx.textAlign = 'center';
-      ctx.fillStyle = c.isHero ? '#facc15' : '#e2e8f0';
-      ctx.font = c.isHero ? 'bold 19px sans-serif' : 'bold 16px sans-serif';
-      ctx.fillText(`${c.isHero ? '👑 ' : ''}${c.name} (Lv.${c.level})`, c.x + c.w / 2, c.y + 158);
-
-      ctx.fillStyle = c.isHero ? '#fb7185' : '#f87171';
-      ctx.font = c.isHero ? 'bold 18px sans-serif' : 'bold 15px sans-serif';
-      ctx.fillText(`현재 호가: ${c.price.toFixed(1)}억 ▲`, c.x + c.w / 2, c.y + 183);
-
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '12px sans-serif';
-      ctx.fillText(c.sub, c.x + c.w / 2, c.y + 205);
-
-      // 투자 패드
-      const near = Math.hypot(player.x - c.padX, player.y - c.padY) < 115;
-      ctx.beginPath();
-      ctx.arc(c.padX, c.padY, near ? 36 : 28, 0, Math.PI * 2);
-      ctx.fillStyle = near
-        ? (c.isHero ? 'rgba(250, 204, 21, 0.55)' : 'rgba(56, 189, 248, 0.45)')
-        : (c.isHero ? 'rgba(250, 204, 21, 0.25)' : 'rgba(148, 163, 184, 0.2)');
-      ctx.fill();
-      ctx.strokeStyle = c.isHero ? '#facc15' : '#38bdf8';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 11px sans-serif';
-      ctx.fillText(`투자 (${c.cost}P)`, c.padX, c.padY + 4);
-    });
-
-    // 6. 호재 아이템
-    items.forEach(it => {
-      const by = it.y + Math.sin(it.bob) * 5;
-      ctx.beginPath();
-      ctx.arc(it.x, by, it.r, 0, Math.PI * 2);
-      ctx.fillStyle = it.color;
-      ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      if (it.type === 'toad') {
-        ctx.font = '16px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('🐸', it.x, by + 6);
-      }
-    });
-
-    // 7. 동네 NPC
-    npcs.forEach(n => {
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, 15, 0, Math.PI * 2);
-      ctx.fillStyle = n.color;
-      ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 11px sans-serif';
-      ctx.fillText(n.name, n.x, n.y - 22);
-
-      if (Math.hypot(player.x - n.x, player.y - n.y) < 160) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.beginPath();
-        ctx.roundRect(n.x - 165, n.y - 58, 330, 24, 8);
-        ctx.fill();
-        ctx.fillStyle = '#facc15';
-        ctx.font = '11px sans-serif';
-        ctx.fillText(n.msg, n.x, n.y - 42);
-      }
-    });
-
-    // 8. 플레이어 아바타
-    if (player.cheerTimer > 0) {
-      const radius = (50 - player.cheerTimer) * 5.2;
-      ctx.beginPath();
-      ctx.arc(player.x, player.y, radius, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(250, 204, 21, ${player.cheerTimer / 50})`;
-      ctx.lineWidth = 4;
-      ctx.stroke();
-    }
-
-    ctx.beginPath();
-    ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
-    ctx.fillStyle = '#facc15';
-    ctx.fill();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText('나 (2-2단지 대장주)', player.x, player.y - 25);
-
-    if (player.speechTimer > 0) {
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      ctx.roundRect(player.x - 125, player.y - 58, 250, 24, 10);
-      ctx.fill();
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 11px sans-serif';
-      ctx.fillText(player.speech, player.x, player.y - 42);
-    }
-
-    // 9. 파티클 & 플로팅 텍스트
-    particles.forEach(p => {
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
-      ctx.fill();
-    });
-
-    floatTexts.forEach(f => {
-      ctx.fillStyle = f.color;
-      ctx.font = 'bold 14px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(f.text, f.x, f.y);
-    });
-
-    ctx.restore();
-    drawMinimap();
-  }
-
-  function drawMinimap() {
-    const mw = miniCanvas.width;
-    const mh = miniCanvas.height;
-    const sx = mw / WORLD.w;
-    const sy = mh / WORLD.h;
-
-    mctx.fillStyle = '#0f172a';
-    mctx.fillRect(0, 0, mw, mh);
-
-    landmarks.forEach(lm => {
-      mctx.fillStyle = lm.border;
-      mctx.fillRect(lm.x * sx, lm.y * sy, lm.w * sx, lm.h * sy);
-    });
-
-    complexes.forEach(c => {
-      mctx.fillStyle = c.isHero ? '#facc15' : '#64748b';
-      mctx.fillRect(c.x * sx, c.y * sy, c.w * sx, c.h * sy);
-    });
-
-    mctx.fillStyle = '#ef4444';
-    mctx.beginPath();
-    mctx.arc(player.x * sx, player.y * sy, 3.5, 0, Math.PI * 2);
-    mctx.fill();
-  }
-
-  function loop() {
-    update();
-    draw();
-    requestAnimationFrame(loop);
-  }
-  loop();
-})();
-</script>
-</body>
-</html>
+  <!-- 시작 모달 -->
+  <div id="intro-modal">
+    <div class="modal-card">
+      <h1>🌿 당동 3D 힐링 메타버스<br>주공 2-2단지 대표아파트 산책</h1>
+      <p>당정역에서 용호고등학교까지 이어지는 <b>군포시 당동</b>을 3D로 자유롭게 거닐며, <b>당동주공 2-2단지</b>가 당동 최고의 대표 단지로 빛나길 기원하는 힐링 공간입니다.</p>
+      <div class="controls-tip">
+        • <b>산책 이동</b>: 방향키(WASD) 또는 좌측 조이스틱<br>
+        • <b>360° 시점 회전
