@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>당동 3D 힐링 메타버스 : 주공 2-2단지 대표아파트</title>
+<title>당동 3D 메타버스 : 주공 2-2단지 대표아파트</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
   body {
@@ -16,269 +17,340 @@
     touch-action: none;
   }
   #canvas-container { position: fixed; inset: 0; z-index: 1; }
+  #overlay-layer { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
 
-  /* 3D 공간 이름표 & 말풍선 */
-  #labels-layer { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+  /* 3D 공간 이름표, 체력바, 말풍선, 데미지 텍스트 */
   .world-label {
     position: absolute;
     transform: translate(-50%, -100%);
-    padding: 5px 11px;
+    padding: 4px 10px;
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
     white-space: nowrap;
     backdrop-filter: blur(6px);
-    background: rgba(15, 23, 42, 0.74);
+    background: rgba(15, 23, 42, 0.76);
     color: #f8fafc;
     border: 1px solid rgba(255, 255, 255, 0.22);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
   }
   .world-label.hero {
     background: linear-gradient(135deg, rgba(250, 204, 21, 0.95), rgba(245, 158, 11, 0.95));
     color: #0f172a;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 900;
     border: 1.5px solid #fef9c3;
-    box-shadow: 0 0 20px rgba(250, 204, 21, 0.65);
-  }
-  .npc-bubble {
-    position: absolute;
-    transform: translate(-50%, -100%);
-    background: rgba(255, 255, 255, 0.94);
-    color: #0f172a;
-    padding: 6px 12px;
-    border-radius: 12px;
-    font-size: 11.5px;
-    font-weight: 700;
-    white-space: nowrap;
-    box-shadow: 0 6px 16px rgba(0,0,0,0.22);
-    border: 1.5px solid #facc15;
-    display: none;
+    box-shadow: 0 0 18px rgba(250, 204, 21, 0.6);
   }
 
-  /* 포토 모드 시 UI 숨김 */
+  .entity-tag {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .entity-chat {
+    background: rgba(255, 255, 255, 0.95);
+    color: #0f172a;
+    padding: 4px 10px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    border: 1.5px solid #facc15;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    max-width: 210px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .entity-name {
+    background: rgba(15, 23, 42, 0.78);
+    color: #f8fafc;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .entity-name.friend { background: rgba(2, 132, 199, 0.88); color: #fff; border: 1px solid #7dd3fc; }
+  .entity-name.villain { background: rgba(185, 28, 28, 0.88); color: #fecaca; border: 1px solid #f87171; }
+  .hp-track {
+    width: 48px;
+    height: 5px;
+    background: rgba(15, 23, 42, 0.85);
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.25);
+  }
+  .hp-fill {
+    height: 100%;
+    width: 100%;
+    background: #22c55e;
+    transition: width 0.15s;
+  }
+  .hp-fill.villain { background: #ef4444; }
+
+  .dmg-popup {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    font-size: 16px;
+    font-weight: 900;
+    color: #fde047;
+    text-shadow: 0 2px 6px rgba(0,0,0,0.9);
+    pointer-events: none;
+    animation: floatUp 0.75s ease-out forwards;
+  }
+  .dmg-popup.player-hit { color: #f87171; }
+  @keyframes floatUp {
+    0% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); }
+    100% { opacity: 0; transform: translate(-50%, -160%) scale(0.95); }
+  }
+
+  /* 포토 모드 */
   body.photo-mode .hud-ui { opacity: 0 !important; pointer-events: none !important; }
   #exit-photo-btn {
-    position: fixed;
-    top: 16px;
-    right: 16px;
-    z-index: 40;
-    display: none;
-    background: rgba(15, 23, 42, 0.78);
-    color: #fff;
-    border: 1px solid rgba(255,255,255,0.3);
-    padding: 9px 15px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
+    position: fixed; top: 14px; right: 14px; z-index: 40; display: none;
+    background: rgba(15, 23, 42, 0.82); color: #fff;
+    border: 1px solid rgba(255,255,255,0.3); padding: 8px 14px;
+    border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer;
   }
   body.photo-mode #exit-photo-btn { display: block; }
 
-  /* 상단 HUD */
+  /* 상단 통합 상태바 */
   #top-bar {
     position: fixed;
-    top: 12px;
+    top: 10px;
     left: 50%;
     transform: translateX(-50%);
-    width: min(95vw, 720px);
+    width: min(96vw, 760px);
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    background: rgba(15, 23, 42, 0.72);
+    background: rgba(15, 23, 42, 0.76);
     backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 18px;
-    padding: 9px 15px;
+    border-radius: 16px;
+    padding: 8px 13px;
     color: #f8fafc;
     z-index: 10;
-    transition: opacity 0.25s;
   }
-  .title-area h2 { font-size: 13.5px; font-weight: 800; color: #fde047; }
-  .title-area p { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
-  .stats-row { display: flex; gap: 6px; align-items: center; }
-  .stat-badge {
-    background: rgba(30, 41, 59, 0.85);
+  .title-area h2 { font-size: 13px; font-weight: 800; color: #fde047; }
+  .title-area p { font-size: 10.5px; color: #cbd5e1; margin-top: 2px; }
+  .stats-row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .stat-pill {
+    background: rgba(30, 41, 59, 0.9);
     border: 1px solid rgba(250, 204, 21, 0.35);
-    padding: 5px 9px;
-    border-radius: 11px;
+    padding: 4px 8px;
+    border-radius: 10px;
     text-align: center;
   }
-  .stat-badge .k { font-size: 9.5px; color: #94a3b8; font-weight: 700; }
-  .stat-badge .v { font-size: 12.5px; color: #fde047; font-weight: 900; margin-top: 1px; }
+  .stat-pill .k { font-size: 9px; color: #94a3b8; font-weight: 700; }
+  .stat-pill .v { font-size: 11.5px; color: #fde047; font-weight: 900; }
+  .stat-pill.online .v { color: #38bdf8; }
 
-  /* 우측 상단 툴바 */
-  #top-tools {
+  /* 좌측 상단 보조 액션 스트립 (하단 키와 절대 겹치지 않도록 상단 배치) */
+  #left-tools {
     position: fixed;
-    top: 72px;
-    right: 14px;
+    top: 66px;
+    left: 12px;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 6px;
     z-index: 10;
-    transition: opacity 0.25s;
   }
-  .tool-btn {
-    background: rgba(15, 23, 42, 0.75);
+  /* 우측 상단 환경 툴바 */
+  #right-tools {
+    position: fixed;
+    top: 66px;
+    right: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 10;
+  }
+  .mini-chip {
+    background: rgba(15, 23, 42, 0.76);
     backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.2);
     color: #f8fafc;
-    padding: 7px 12px;
+    padding: 6px 11px;
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
     cursor: pointer;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    text-align: center;
   }
-  .tool-btn:active { transform: scale(0.95); }
+  .mini-chip:active { transform: scale(0.95); }
+  .mini-chip.gold {
+    background: linear-gradient(135deg, rgba(253, 224, 71, 0.92), rgba(245, 158, 11, 0.92));
+    color: #0f172a;
+    border-color: #fef9c3;
+  }
 
-  /* 중앙 상단 힐링 알림 토스트 */
+  /* 중앙 상단 알림 배너 */
   #toast-msg {
     position: fixed;
-    top: 74px;
+    top: 66px;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(15, 23, 42, 0.86);
+    background: rgba(15, 23, 42, 0.88);
     backdrop-filter: blur(10px);
     border: 1px solid rgba(253, 224, 71, 0.55);
     color: #fef9c3;
-    padding: 8px 16px;
+    padding: 7px 14px;
     border-radius: 999px;
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-weight: 700;
     opacity: 0;
-    transition: opacity 0.35s ease;
+    transition: opacity 0.3s ease;
     pointer-events: none;
     z-index: 12;
     text-align: center;
-    max-width: 88vw;
+    max-width: 54vw;
   }
   #toast-msg.show { opacity: 1; }
 
-  /* 좌측 하단 조이스틱 */
+  /* =========================================================
+     하단 컨트롤: 좌측 조이스틱 / 우측 2x2 액션 그리드 (완전 분리)
+     ========================================================= */
   #joystick-zone {
     position: fixed;
-    bottom: 24px;
-    left: 22px;
-    width: 110px;
-    height: 110px;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    left: 16px;
+    width: 104px;
+    height: 104px;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.12);
     backdrop-filter: blur(6px);
-    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    border: 1.5px solid rgba(255, 255, 255, 0.3);
     z-index: 15;
-    transition: opacity 0.25s;
   }
   #joystick-knob {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: 44px;
-    height: 44px;
-    margin: -22px 0 0 -22px;
+    width: 42px;
+    height: 42px;
+    margin: -21px 0 0 -21px;
     border-radius: 50%;
     background: rgba(253, 224, 71, 0.92);
     box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
   }
 
-  /* 하단 중앙 이모트 바 */
-  #emote-bar {
+  /* 우측 하단 2x2 액션 패드 (버튼 간 충분한 여백 확보, 중앙 하단 비움) */
+  #action-pad {
     position: fixed;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    gap: 6px;
-    background: rgba(15, 23, 42, 0.72);
-    backdrop-filter: blur(8px);
-    padding: 6px 10px;
-    border-radius: 999px;
-    border: 1px solid rgba(255,255,255,0.18);
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    right: 16px;
+    display: grid;
+    grid-template-columns: 64px 72px;
+    grid-template-rows: 54px 64px;
+    gap: 10px;
     z-index: 15;
-    transition: opacity 0.25s;
   }
-  .emote-btn {
-    background: rgba(30, 41, 59, 0.9);
-    border: 1px solid rgba(255,255,255,0.15);
-    color: #f8fafc;
-    border-radius: 999px;
-    padding: 6px 10px;
-    font-size: 11.5px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .emote-btn:active { transform: scale(0.92); }
-
-  /* 우측 하단 스마트 액션 버튼 */
-  #bottom-actions {
-    position: fixed;
-    bottom: 24px;
-    right: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-    z-index: 15;
-    transition: opacity 0.25s;
-  }
-  .act-btn {
+  .pad-btn {
     border: none;
-    border-radius: 15px;
-    padding: 12px 15px;
-    font-size: 12.5px;
+    border-radius: 16px;
     font-weight: 800;
     cursor: pointer;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
-    transition: transform 0.12s, background 0.2s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.35);
+    transition: transform 0.1s, opacity 0.2s;
   }
-  .act-btn:active { transform: scale(0.94); }
-  #btn-context {
-    background: linear-gradient(135deg, #38bdf8, #0284c7);
+  .pad-btn:active { transform: scale(0.92); }
+  .pad-btn .ico { font-size: 16px; line-height: 1; }
+  .pad-btn .txt { font-size: 10.5px; line-height: 1.1; }
+
+  #btn-skill {
+    background: linear-gradient(135deg, #a855f7, #7e22ce);
     color: #fff;
+    border: 1px solid rgba(255,255,255,0.28);
   }
-  #btn-context.highlight {
-    background: linear-gradient(135deg, #fde047, #f97316);
-    color: #0f172a;
-    box-shadow: 0 0 20px rgba(250, 204, 21, 0.75);
-  }
-  #btn-lantern {
-    background: linear-gradient(135deg, #fde047, #f59e0b);
-    color: #0f172a;
+  #btn-skill.cooldown { opacity: 0.5; }
+
+  #btn-jump {
+    background: rgba(30, 41, 59, 0.86);
+    backdrop-filter: blur(8px);
+    color: #f8fafc;
+    border: 1px solid rgba(255,255,255,0.25);
   }
 
-  /* 모달 (입장 & 힐링 도감) */
+  #btn-interact {
+    background: linear-gradient(135deg, #38bdf8, #0284c7);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.28);
+  }
+  #btn-interact.active-spot {
+    background: linear-gradient(135deg, #fde047, #f59e0b);
+    color: #0f172a;
+    box-shadow: 0 0 18px rgba(250, 204, 21, 0.75);
+  }
+
+  #btn-attack {
+    background: linear-gradient(135deg, #ef4444, #b91c1c);
+    color: #fff;
+    border: 1.5px solid #fca5a5;
+  }
+  #btn-attack .ico { font-size: 20px; }
+  #btn-attack .txt { font-size: 11.5px; }
+
+  /* 모달 */
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(15, 23, 42, 0.78);
+    background: rgba(15, 23, 42, 0.8);
     backdrop-filter: blur(8px);
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 30;
-    padding: 18px;
+    padding: 16px;
   }
   .modal-box {
-    background: rgba(30, 41, 59, 0.96);
+    background: rgba(30, 41, 59, 0.97);
     border: 1.5px solid rgba(250, 204, 21, 0.55);
     border-radius: 22px;
-    max-width: 450px;
+    max-width: 440px;
     width: 100%;
-    padding: 24px;
+    padding: 22px;
     color: #f8fafc;
-    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.5);
-    max-height: 86vh;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+    max-height: 88vh;
     overflow-y: auto;
   }
-  .modal-box h1 { font-size: 19.5px; color: #fde047; margin-bottom: 8px; text-align: center; line-height: 1.35; }
-  .modal-box p.sub { font-size: 13px; color: #cbd5e1; text-align: center; line-height: 1.6; margin-bottom: 14px; }
+  .modal-box h1 { font-size: 19px; color: #fde047; margin-bottom: 8px; text-align: center; line-height: 1.35; }
+  .modal-box p.sub { font-size: 12.5px; color: #cbd5e1; text-align: center; line-height: 1.55; margin-bottom: 14px; }
+  .input-group {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .input-field label { display: block; font-size: 11px; color: #fde047; font-weight: 700; margin-bottom: 4px; }
+  .input-field input {
+    width: 100%;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(15, 23, 42, 0.85);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    user-select: text;
+    -webkit-user-select: text;
+  }
   .info-panel {
     background: rgba(15, 23, 42, 0.65);
     border-radius: 14px;
-    padding: 12px 14px;
-    font-size: 12.5px;
+    padding: 11px 13px;
+    font-size: 12px;
     color: #e2e8f0;
-    line-height: 1.7;
+    line-height: 1.65;
     margin-bottom: 14px;
   }
   .primary-btn {
@@ -292,132 +364,128 @@
     font-weight: 900;
     cursor: pointer;
   }
-  .stamp-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-    margin-top: 8px;
-  }
-  .stamp-item {
-    background: rgba(30, 41, 59, 0.9);
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 10px;
-    padding: 8px 10px;
-    font-size: 12px;
-    color: #94a3b8;
-  }
-  .stamp-item.done {
-    border-color: #facc15;
-    color: #fef08a;
-    background: rgba(250, 204, 21, 0.14);
-    font-weight: 700;
-  }
 </style>
 </head>
 <body>
 
   <div id="canvas-container"></div>
-  <div id="labels-layer"></div>
+  <div id="overlay-layer"></div>
   <button id="exit-photo-btn">📷 포토 모드 종료</button>
 
   <!-- 상단 HUD -->
   <div id="top-bar" class="hud-ui">
     <div class="title-area">
-      <h2>👑 당동주공 2-2단지 · 3D 힐링 라이프</h2>
-      <p id="location-hint">📍 당동주공 2-2단지 중앙 명품광장</p>
+      <h2>👑 당동주공 2-2단지 · 3D 메타버스</h2>
+      <p id="location-hint">📍 당동주공 2-2단지 중앙 광장</p>
     </div>
     <div class="stats-row">
-      <div class="stat-badge">
-        <div class="k">산책 스탬프</div>
-        <div class="v" id="stat-stamps">1 / 5</div>
+      <div class="stat-pill online">
+        <div class="k">동시접속</div>
+        <div class="v" id="stat-online">1명 (나)</div>
       </div>
-      <div class="stat-badge">
-        <div class="k">행운 채집</div>
-        <div class="v" id="stat-luck">0 개</div>
+      <div class="stat-pill">
+        <div class="k">내 체력</div>
+        <div class="v" id="stat-hp">100 HP</div>
       </div>
-      <div class="stat-badge">
-        <div class="k">연못 낚시</div>
-        <div class="v" id="stat-fish">0 마리</div>
+      <div class="stat-pill">
+        <div class="k">호재 코인</div>
+        <div class="v" id="stat-coin">0 C</div>
       </div>
     </div>
   </div>
 
-  <!-- 우측 상단 컨트롤 -->
-  <div id="top-tools" class="hud-ui">
-    <button class="tool-btn" id="btn-time">☀️ 따스한 오후</button>
-    <button class="tool-btn" id="btn-bgm">🎵 힐링 오르골: ON</button>
-    <button class="tool-btn" id="btn-book">📖 당동 힐링도감</button>
-    <button class="tool-btn" id="btn-photo">📷 포토 모드</button>
+  <!-- 좌측 상단 커뮤니티/힐링 버튼 -->
+  <div id="left-tools" class="hud-ui">
+    <button class="mini-chip" id="btn-chat">💬 친구 채팅</button>
+    <button class="mini-chip gold" id="btn-lantern">🏮 소원 풍등</button>
+    <button class="mini-chip" id="btn-cheer">🙌 떡상 만세</button>
+  </div>
+
+  <!-- 우측 상단 환경 설정 -->
+  <div id="right-tools" class="hud-ui">
+    <button class="mini-chip" id="btn-time">☀️ 따스한 오후</button>
+    <button class="mini-chip" id="btn-bgm">🎵 오르골: ON</button>
+    <button class="mini-chip" id="btn-photo">📷 포토 모드</button>
   </div>
 
   <div id="toast-msg">당동주공 2-2단지 중앙 광장에 오신 것을 환영합니다 ✨</div>
 
-  <!-- 조이스틱 & 이모트 & 액션 -->
+  <!-- 하단 좌측: 이동 조이스틱 -->
   <div id="joystick-zone" class="hud-ui"><div id="joystick-knob"></div></div>
 
-  <div id="emote-bar" class="hud-ui">
-    <button class="emote-btn" data-emote="jump">🦘 점프</button>
-    <button class="emote-btn" data-emote="wave">👋 인사</button>
-    <button class="emote-btn" data-emote="cheer">🙌 떡상만세</button>
-    <button class="emote-btn" data-emote="dance">💃 리듬</button>
+  <!-- 하단 우측: 겹침 없는 2x2 액션 패드 -->
+  <div id="action-pad" class="hud-ui">
+    <button class="pad-btn" id="btn-skill">
+      <span class="ico">⚡</span>
+      <span class="txt" id="skill-txt">떡상파</span>
+    </button>
+    <button class="pad-btn" id="btn-jump">
+      <span class="ico">🦘</span>
+      <span class="txt">점프</span>
+    </button>
+    <button class="pad-btn" id="btn-interact">
+      <span class="ico" id="inter-ico">🎣</span>
+      <span class="txt" id="inter-txt">둘러보기</span>
+    </button>
+    <button class="pad-btn" id="btn-attack">
+      <span class="ico">⚔️</span>
+      <span class="txt">공격</span>
+    </button>
   </div>
 
-  <div id="bottom-actions" class="hud-ui">
-    <button class="act-btn" id="btn-context">🪑 주변 둘러보기</button>
-    <button class="act-btn" id="btn-lantern">🏮 2-2단지 소원 풍등</button>
-  </div>
-
-  <!-- 입장 안내 모달 -->
+  <!-- 입장 모달 (친구 멀티플레이 방 설정 포함) -->
   <div id="intro-modal" class="modal-backdrop">
     <div class="modal-box">
-      <h1>👑 당동 3D 힐링 메타버스<br>주공 2-2단지 대표아파트 라이프</h1>
-      <p class="sub">당정역에서 용호고등학교까지 이어지는 <b>군포시 당동</b>을 3D 캐릭터로 산책하며 낚시, 행운 채집, 카페 휴식, 소원 풍등을 즐겨보세요.</p>
-      <div class="info-panel">
-        • <b>이동 / 점프</b>: 방향키(WASD) 또는 좌측 조이스틱 / 점프 버튼<br>
-        • <b>360° 시점 회전</b>: 마우스 드래그 또는 화면 터치 스와이프 (휠 줌)<br>
-        • <b>🎣 체육공원 연못 낚시</b>: 연못 나무 데크에서 낚싯대를 드리우고 월척 낚기<br>
-        • <b>🍀 행운 네잎클로버 채집</b>: 동네 곳곳의 클로버·벚꽃잎을 모아 2-2단지 꽃 피우기<br>
-        • <b>🌳 2-2단지 소원나무 & 카페</b>: 소원 리본 달기, 벤치·테라스 휴식, 포토 모드
+      <h1>👑 당동 3D 힐링 & 액션 메타버스<br>주공 2-2단지 대표아파트</h1>
+      <p class="sub">친구들과 <b>같은 방 코드</b>를 입력하면 실시간으로 서로 만나 산책, 채팅, NPC 대결을 함께 즐길 수 있습니다!</p>
+      <div class="input-group">
+        <div class="input-field">
+          <label>내 닉네임</label>
+          <input type="text" id="input-nick" maxlength="10" value="2-2단지대장" />
+        </div>
+        <div class="input-field">
+          <label>친구 만날 방 코드</label>
+          <input type="text" id="input-room" maxlength="14" value="당동2-2" />
+        </div>
       </div>
-      <button class="primary-btn" id="enter-btn">당동 3D 월드 입장하기 ✨</button>
+      <div class="info-panel">
+        • <b>친구 만나기</b>: 친구에게 이 주소와 방 코드(<b>당동2-2</b>)를 알려주면 3D 화면에 친구 캐릭터가 실시간으로 나타납니다.<br>
+        • <b>NPC 전투 (⚔️ / J키)</b>: 동네 하락론자 빌런·단타 투기꾼·NPC를 공격해 호재 코인을 획득하세요! (⚡ 떡상파: K키)<br>
+        • <b>힐링 라이프</b>: 체육공원 연못 낚시, 벤치 휴식, 소원나무·풍등 날리기
+      </div>
+      <button class="primary-btn" id="enter-btn">당동 3D 월드 입장하기 🚀</button>
     </div>
   </div>
 
-  <!-- 힐링 도감 모달 -->
-  <div id="book-modal" class="modal-backdrop" style="display:none;">
-    <div class="modal-box">
-      <h1>📖 당동 힐링 산책 도감</h1>
-      <p class="sub">당동주공 2-2단지와 주변 명소를 거닐며 모은 추억 기록입니다.</p>
-      <div class="info-panel">
-        <b>🗺️ 당동 명소 스탬프 투어</b>
-        <div class="stamp-grid" id="stamp-list"></div>
+  <!-- 빠른 채팅 입력 모달 -->
+  <div id="chat-modal" class="modal-backdrop" style="display:none;">
+    <div class="modal-box" style="max-width:360px;">
+      <h1>💬 동네 & 친구 채팅</h1>
+      <p class="sub">머리 위 말풍선과 같은 방 친구들에게 메시지가 전송됩니다.</p>
+      <div class="input-field" style="margin-bottom:12px;">
+        <input type="text" id="chat-input" maxlength="32" placeholder="메시지를 입력하세요 (예: 2-2단지 광장으로 모여!)" />
       </div>
-      <div class="info-panel" id="fish-list-panel">
-        <b>🎣 연못 낚시 어종 기록</b>
-        <div id="fish-list" style="margin-top:6px; color:#cbd5e1;">아직 잡은 물고기가 없습니다. 당동체육공원 연못 데크로 가보세요!</div>
+      <div style="display:flex; gap:8px;">
+        <button class="primary-btn" id="chat-send-btn">전송하기</button>
+        <button class="primary-btn" id="chat-close-btn" style="background:#475569; color:#fff;">닫기</button>
       </div>
-      <div class="info-panel" id="wish-summary">
-        <b>🏮 2-2단지 대표아파트 기원 기록</b>
-        <div id="wish-stats-text" style="margin-top:6px; color:#fde047;">날린 소원 풍등: 0개 · 모은 행운 네잎클로버: 0개</div>
-      </div>
-      <button class="primary-btn" id="close-book-btn">닫기</button>
     </div>
   </div>
 
 <script>
 (() => {
-  // 1. Web Audio API 힐링 오르골 & 효과음
+  // 1. 오디오 엔진 (오르골 BGM + 타격/스킬 효과음)
   let audioCtx = null;
   let bgmEnabled = true;
   let bgmTimer = null;
-  const scaleNotes = [261.63, 293.66, 329.63, 392.00, 440.00, 493.88, 587.33, 659.25];
+  const notes = [261.63, 293.66, 329.63, 392.00, 440.00, 493.88, 587.33, 659.25];
 
   function initAudio() {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
   }
 
-  function playChime(freq, duration = 2.0, vol = 0.055, type = 'sine') {
+  function playTone(freq, duration = 1.6, vol = 0.05, type = 'sine') {
     if (!bgmEnabled) return;
     try {
       initAudio();
@@ -427,7 +495,7 @@
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(vol, now + 0.05);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.03);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
@@ -440,58 +508,54 @@
     if (bgmTimer) clearInterval(bgmTimer);
     bgmTimer = setInterval(() => {
       if (!bgmEnabled) return;
-      const n = scaleNotes[Math.floor(Math.random() * scaleNotes.length)];
-      playChime(n, 2.5, 0.042);
-      if (Math.random() > 0.6) {
-        setTimeout(() => playChime(n * 1.5, 2.2, 0.022), 450);
-      }
-    }, 1200);
+      const n = notes[Math.floor(Math.random() * notes.length)];
+      playTone(n, 2.4, 0.038, 'sine');
+    }, 1250);
   }
 
-  // 2. 절차적 캔버스 텍스처 생성기 (도로, 보도블록, 창문 외벽)
+  // 2. 절차적 텍스처 (도로, 횡단보도, 간판)
   function makeRoadTexture() {
     const c = document.createElement('canvas');
     c.width = 256; c.height = 256;
     const g = c.getContext('2d');
-    g.fillStyle = '#475569';
+    g.fillStyle = '#334155';
     g.fillRect(0, 0, 256, 256);
-    // 미세 아스팔트 입자
-    for (let i = 0; i < 800; i++) {
-      g.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+    for (let i = 0; i < 700; i++) {
+      g.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
       g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
     }
-    // 중앙 황색 점선
     g.fillStyle = '#facc15';
-    g.fillRect(20, 124, 86, 8);
-    g.fillRect(150, 124, 86, 8);
+    g.fillRect(16, 124, 92, 7);
+    g.fillRect(148, 124, 92, 7);
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(18, 1);
+    tex.repeat.set(20, 1);
     return tex;
   }
 
-  function makeSignTexture(title, subtitle, bgColor, textColor, borderColor) {
+  function makeSignTexture(title, sub, bg, fg, border) {
     const c = document.createElement('canvas');
     c.width = 512; c.height = 128;
     const g = c.getContext('2d');
-    g.fillStyle = bgColor;
+    g.fillStyle = bg;
     g.fillRect(0, 0, 512, 128);
-    g.strokeStyle = borderColor;
+    g.strokeStyle = border;
     g.lineWidth = 8;
     g.strokeRect(4, 4, 504, 120);
-    g.fillStyle = textColor;
+    g.fillStyle = fg;
     g.font = 'bold 34px sans-serif';
     g.textAlign = 'center';
     g.fillText(title, 256, 56);
-    g.font = '600 21px sans-serif';
+    g.font = '600 20px sans-serif';
     g.fillStyle = '#fef08a';
-    g.fillText(subtitle, 256, 96);
+    g.fillText(sub, 256, 96);
     return new THREE.CanvasTexture(c);
   }
 
-  // 3. Three.js 씬 & 렌더러 설정
+  // 3. Three.js 씬 설정
   const container = document.getElementById('canvas-container');
+  const overlayLayer = document.getElementById('overlay-layer');
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 650);
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -501,10 +565,10 @@
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
-  const hemiLight = new THREE.HemisphereLight(0xfffbeb, 0x3f6212, 0.88);
+  const hemiLight = new THREE.HemisphereLight(0xfffbeb, 0x3f6212, 0.9);
   scene.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.18);
+  const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.2);
   dirLight.position.set(65, 115, 55);
   dirLight.castShadow = true;
   dirLight.shadow.mapSize.width = 2048;
@@ -518,7 +582,7 @@
 
   // 시간대 테마
   const timeModes = [
-    { name: '☀️ 따스한 오후', sky: 0x93c5fd, fog: 0xbfdbfe, hemiSky: 0xe0f2fe, hemiGround: 0x4d7c0f, hemiInt: 0.9, sunColor: 0xfffbeb, sunInt: 1.18, winEmissive: 0x1e293b, lampInt: 0, stars: false },
+    { name: '☀️ 따스한 오후', sky: 0x93c5fd, fog: 0xbfdbfe, hemiSky: 0xe0f2fe, hemiGround: 0x4d7c0f, hemiInt: 0.92, sunColor: 0xfffbeb, sunInt: 1.2, winEmissive: 0x1e293b, lampInt: 0, stars: false },
     { name: '🌅 감성 노을', sky: 0xfb923c, fog: 0xfdba74, hemiSky: 0xfed7aa, hemiGround: 0x3f2e3e, hemiInt: 0.78, sunColor: 0xf97316, sunInt: 1.25, winEmissive: 0xfde047, lampInt: 0.9, stars: false },
     { name: '🌙 별빛 밤산책', sky: 0x0f172a, fog: 0x1e293b, hemiSky: 0x38bdf8, hemiGround: 0x0f172a, hemiInt: 0.56, sunColor: 0x93c5fd, sunInt: 0.45, winEmissive: 0xfef08a, lampInt: 1.5, stars: true }
   ];
@@ -527,31 +591,27 @@
   const normalWinMats = [];
   const lampBulbs = [];
 
-  // 밤하늘 별빛 파티클
   const starGeo = new THREE.BufferGeometry();
-  const starCoords = [];
-  for (let i = 0; i < 400; i++) {
-    starCoords.push((Math.random() - 0.5) * 480, 55 + Math.random() * 120, (Math.random() - 0.5) * 480);
-  }
-  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starCoords, 3));
-  const starMat = new THREE.PointsMaterial({ color: 0xfef9c3, size: 1.1, transparent: true, opacity: 0 });
-  const starPoints = new THREE.Points(starGeo, starMat);
-  scene.add(starPoints);
+  const starArr = [];
+  for (let i = 0; i < 420; i++) starArr.push((Math.random() - 0.5) * 480, 55 + Math.random() * 120, (Math.random() - 0.5) * 480);
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starArr, 3));
+  const starMat = new THREE.PointsMaterial({ color: 0xfef9c3, size: 1.15, transparent: true, opacity: 0 });
+  scene.add(new THREE.Points(starGeo, starMat));
 
   function applyTimeMode(idx) {
     const m = timeModes[idx];
     scene.background = new THREE.Color(m.sky);
-    scene.fog = new THREE.FogExp2(m.fog, 0.0038);
+    scene.fog = new THREE.FogExp2(m.fog, 0.0036);
     hemiLight.color.setHex(m.hemiSky);
     hemiLight.groundColor.setHex(m.hemiGround);
     hemiLight.intensity = m.hemiInt;
     dirLight.color.setHex(m.sunColor);
     dirLight.intensity = m.sunInt;
-    starMat.opacity = m.stars ? 0.9 : 0;
+    starMat.opacity = m.stars ? 0.92 : 0;
 
     heroWinMats.forEach(mat => {
       mat.emissive.setHex(idx === 0 ? 0xfef08a : 0xfacc15);
-      mat.emissiveIntensity = idx === 0 ? 0.25 : 0.9;
+      mat.emissiveIntensity = idx === 0 ? 0.25 : 0.92;
     });
     normalWinMats.forEach(mat => {
       mat.emissive.setHex(m.winEmissive);
@@ -561,128 +621,30 @@
     document.getElementById('btn-time').textContent = m.name;
   }
 
-  // 4. 지형, 도로, 3D 구름, 연못 데크 건설
+  // 4. 월드 지형 및 오브젝트 건설
   const clouds = [];
-  function createWorldBase() {
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(460, 340),
-      new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.92 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    scene.add(ground);
+  const labelTargets = [];
+  const interactables = [];
+  let fountainDrops = [];
+  let crownMesh = null;
 
-    // 3D 구름
-    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, transparent: true, opacity: 0.88 });
-    for (let i = 0; i < 14; i++) {
-      const cg = new THREE.Group();
-      for (let b = 0; b < 4; b++) {
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2 + Math.random() * 2.2, 1), cloudMat);
-        puff.position.set(b * 3.2 - 4, Math.random() * 1.2, (Math.random() - 0.5) * 2.5);
-        cg.add(puff);
-      }
-      cg.position.set((Math.random() - 0.5) * 280, 46 + Math.random() * 16, (Math.random() - 0.5) * 180);
-      scene.add(cg);
-      clouds.push(cg);
-    }
-
-    // 아스팔트 메인 도로
-    const roadTex = makeRoadTexture();
-    const mainRoad = new THREE.Mesh(
-      new THREE.BoxGeometry(235, 0.14, 12),
-      new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85 })
-    );
-    mainRoad.position.set(10, 0.07, 8);
-    mainRoad.receiveShadow = true;
-    scene.add(mainRoad);
-
-    // 보도블록 산책길
-    const walkMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.8 });
-    [-84, -22, 26, 68, 102].forEach(rx => {
-      const path = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.14, 96), walkMat);
-      path.position.set(rx, 0.07, 5);
-      path.receiveShadow = true;
-      scene.add(path);
-    });
-
-    // 당동체육공원 잔디 + 연못 + 낚시 나무 데크
-    const parkLawn = new THREE.Mesh(
-      new THREE.BoxGeometry(48, 0.18, 44),
-      new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.9 })
-    );
-    parkLawn.position.set(-64, 0.09, 36);
-    parkLawn.receiveShadow = true;
-    scene.add(parkLawn);
-
-    const pondRim = new THREE.Mesh(
-      new THREE.CylinderGeometry(10.2, 10.6, 0.35, 28),
-      new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.85 })
-    );
-    pondRim.position.set(-64, 0.16, 38);
-    scene.add(pondRim);
-
-    const pondWater = new THREE.Mesh(
-      new THREE.CylinderGeometry(9.6, 9.6, 0.38, 28),
-      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, emissiveIntensity: 0.25, roughness: 0.15 })
-    );
-    pondWater.position.set(-64, 0.18, 38);
-    scene.add(pondWater);
-
-    // 낚시용 나무 데크 (부두)
-    const pier = new THREE.Mesh(
-      new THREE.BoxGeometry(4.2, 0.35, 6.5),
-      new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8 })
-    );
-    pier.position.set(-64, 0.28, 28.5);
-    pier.castShadow = true;
-    pier.receiveShadow = true;
-    scene.add(pier);
-
-    // 1호선 철도
-    const ballast = new THREE.Mesh(
-      new THREE.BoxGeometry(14, 0.22, 270),
-      new THREE.MeshStandardMaterial({ color: 0x334155 })
-    );
-    ballast.position.set(126, 0.11, 0);
-    scene.add(ballast);
-
-    const railMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.25 });
-    [-2.2, 2.2].forEach(off => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 270), railMat);
-      rail.position.set(126 + off, 0.26, 0);
-      scene.add(rail);
-    });
-  }
-
-  // 디테일 아파트 동 생성 (발코니, 옥상 난간, 창문 포함)
-  function createDetailedApartment(x, z, w, h, d, isHero = false) {
+  function createApartment(x, z, w, h, d, isHero = false) {
     const g = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: isHero ? 0xfefce8 : 0xe2e8f0,
-      roughness: 0.62
-    });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: isHero ? 0xfefce8 : 0xe2e8f0, roughness: 0.6 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
     body.position.y = h / 2;
     body.castShadow = true;
     body.receiveShadow = true;
     g.add(body);
 
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: isHero ? 0xd97706 : 0x64748b,
-      metalness: isHero ? 0.45 : 0.15,
-      roughness: 0.35
-    });
-    // 기단부 석재 마감
-    const baseStone = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 3.2, d + 0.4), trimMat);
-    baseStone.position.y = 1.6;
-    g.add(baseStone);
+    const trimMat = new THREE.MeshStandardMaterial({ color: isHero ? 0xd97706 : 0x64748b, metalness: isHero ? 0.45 : 0.15, roughness: 0.35 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 3.2, d + 0.4), trimMat);
+    base.position.y = 1.6;
+    g.add(base);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 1.4, d + 0.6), trimMat);
+    roof.position.y = h + 0.5;
+    g.add(roof);
 
-    // 옥상 크라운 프레임
-    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 1.4, d + 0.6), trimMat);
-    roofCap.position.y = h + 0.5;
-    g.add(roofCap);
-
-    // 창문 & 입체 발코니
     const winMat = new THREE.MeshStandardMaterial({
       color: isHero ? 0xfef08a : 0x94a3b8,
       emissive: isHero ? 0xfacc15 : 0x1e293b,
@@ -694,72 +656,54 @@
     const floors = Math.floor(h / 2.7);
     for (let f = 2; f < floors; f++) {
       const fy = f * 2.6;
-      // 발코니 띠
-      const balcony = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.22, d + 0.25), bodyMat);
-      balcony.position.y = fy - 0.65;
-      g.add(balcony);
-
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.22, d + 0.25), bodyMat);
+      bal.position.y = fy - 0.65;
+      g.add(bal);
       for (let col = -1; col <= 1; col += 2) {
         const wf = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.25), winMat);
         wf.position.set(col * (w * 0.24), fy, d / 2 + 0.04);
         g.add(wf);
-
         const wb = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.25), winMat);
         wb.position.set(col * (w * 0.24), fy, -d / 2 - 0.04);
         wb.rotation.y = Math.PI;
         g.add(wb);
       }
     }
-
     g.position.set(x, 0, z);
     scene.add(g);
-    return g;
   }
 
   function addTree(x, z, scale = 1, isCherry = false) {
     const g = new THREE.Group();
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32 * scale, 0.48 * scale, 2.5 * scale, 8),
-      new THREE.MeshStandardMaterial({ color: 0x78350f })
-    );
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * scale, 0.48 * scale, 2.5 * scale, 8), new THREE.MeshStandardMaterial({ color: 0x78350f }));
     trunk.position.y = 1.25 * scale;
     trunk.castShadow = true;
     g.add(trunk);
-
-    const color = isCherry ? 0xfbcfe8 : (Math.random() > 0.45 ? 0x22c55e : 0x15803d);
     const crown = new THREE.Mesh(
       new THREE.DodecahedronGeometry(2.0 * scale, 1),
-      new THREE.MeshStandardMaterial({ color, roughness: 0.82 })
+      new THREE.MeshStandardMaterial({ color: isCherry ? 0xfbcfe8 : (Math.random() > 0.45 ? 0x22c55e : 0x15803d), roughness: 0.82 })
     );
     crown.position.y = 3.5 * scale;
     crown.castShadow = true;
     g.add(crown);
-
     g.position.set(x, 0, z);
     scene.add(g);
   }
 
   function addStreetLamp(x, z) {
     const g = new THREE.Group();
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.16, 5.2, 8),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b })
-    );
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 5.2, 8), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
     pole.position.y = 2.6;
     g.add(pole);
-
     const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfde047, emissiveIntensity: 0 });
     lampBulbs.push(bulbMat);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 12), bulbMat);
     bulb.position.y = 5.3;
     g.add(bulb);
-
     g.position.set(x, 0, z);
     scene.add(g);
   }
 
-  // 상호작용 포인트 목록 (벤치, 낚시터, 소원나무, 카페)
-  const interactables = [];
   function addBench(x, z, rotY, name) {
     const g = new THREE.Group();
     const wood = new THREE.MeshStandardMaterial({ color: 0xb45309 });
@@ -768,12 +712,10 @@
     seat.position.y = 0.72;
     seat.castShadow = true;
     g.add(seat);
-
     const back = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 0.15), wood);
     back.position.set(0, 1.2, -0.38);
     back.rotation.x = -0.15;
     g.add(back);
-
     [-1.1, 1.1].forEach(lx => {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.72, 0.85), iron);
       leg.position.set(lx, 0.36, 0);
@@ -782,25 +724,86 @@
     g.position.set(x, 0, z);
     g.rotation.y = rotY;
     scene.add(g);
-    interactables.push({ type: 'bench', x, z, rotY, label: `🪑 ${name} 앉기`, name });
+    interactables.push({ type: 'bench', x, z, rotY, ico: '🪑', txt: '벤치휴식', name });
   }
 
-  // 5. 당동 랜드마크 & 디테일 소품 건설
-  const labelTargets = [];
-  let fountainDrops = [];
-  let goldenCrownMesh = null;
+  function buildWorld() {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(460, 340), new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.92 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
 
-  function buildWorldObjects() {
+    // 구름
+    const cMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, transparent: true, opacity: 0.88 });
+    for (let i = 0; i < 14; i++) {
+      const cg = new THREE.Group();
+      for (let b = 0; b < 4; b++) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2 + Math.random() * 2.2, 1), cMat);
+        puff.position.set(b * 3.2 - 4, Math.random() * 1.2, (Math.random() - 0.5) * 2.5);
+        cg.add(puff);
+      }
+      cg.position.set((Math.random() - 0.5) * 280, 48 + Math.random() * 16, (Math.random() - 0.5) * 180);
+      scene.add(cg);
+      clouds.push(cg);
+    }
+
+    // 도로 & 횡단보도
+    const road = new THREE.Mesh(new THREE.BoxGeometry(235, 0.14, 12), new THREE.MeshStandardMaterial({ map: makeRoadTexture(), roughness: 0.85 }));
+    road.position.set(10, 0.07, 8);
+    road.receiveShadow = true;
+    scene.add(road);
+
+    const walkMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.8 });
+    [-84, -22, 26, 68, 102].forEach(rx => {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.14, 96), walkMat);
+      p.position.set(rx, 0.07, 5);
+      p.receiveShadow = true;
+      scene.add(p);
+      // 횡단보도 흰색 줄
+      for (let s = -4; s <= 4; s += 2) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.16, 0.9), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        stripe.position.set(rx, 0.08, 8 + s);
+        scene.add(stripe);
+      }
+    });
+
+    // 당동체육공원 & 연못 & 낚시 데크
+    const park = new THREE.Mesh(new THREE.BoxGeometry(48, 0.18, 44), new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.9 }));
+    park.position.set(-64, 0.09, 36);
+    park.receiveShadow = true;
+    scene.add(park);
+
+    const pondRim = new THREE.Mesh(new THREE.CylinderGeometry(10.2, 10.6, 0.35, 28), new THREE.MeshStandardMaterial({ color: 0x78716c }));
+    pondRim.position.set(-64, 0.16, 38);
+    scene.add(pondRim);
+
+    const pondWater = new THREE.Mesh(new THREE.CylinderGeometry(9.6, 9.6, 0.38, 28), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, emissiveIntensity: 0.25, roughness: 0.15 }));
+    pondWater.position.set(-64, 0.18, 38);
+    scene.add(pondWater);
+
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 6.5), new THREE.MeshStandardMaterial({ color: 0x92400e }));
+    pier.position.set(-64, 0.28, 28.5);
+    pier.castShadow = true;
+    scene.add(pier);
+    interactables.push({ type: 'fishing', x: -64, z: 27.5, ico: '🎣', txt: '연못낚시', name: '당동체육공원 연못' });
+
+    // 1호선 철도
+    const ballast = new THREE.Mesh(new THREE.BoxGeometry(14, 0.22, 270), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+    ballast.position.set(126, 0.11, 0);
+    scene.add(ballast);
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.25 });
+    [-2.2, 2.2].forEach(off => {
+      const r = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 270), railMat);
+      r.position.set(126 + off, 0.26, 0);
+      scene.add(r);
+    });
+
     // [주인공] 당동주공 2-2단지 (당동 대표아파트)
-    const heroPlaza = new THREE.Mesh(
-      new THREE.BoxGeometry(48, 0.24, 48),
-      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.75 })
-    );
-    heroPlaza.position.set(-22, 0.12, -24);
-    heroPlaza.receiveShadow = true;
-    scene.add(heroPlaza);
+    const plaza = new THREE.Mesh(new THREE.BoxGeometry(48, 0.24, 48), new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.75 }));
+    plaza.position.set(-22, 0.12, -24);
+    plaza.receiveShadow = true;
+    scene.add(plaza);
 
-    // 2-2단지 명품 황금 문주 + 현판
     const gateMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.55, roughness: 0.28 });
     [-6.2, 6.2].forEach(gx => {
       const p = new THREE.Mesh(new THREE.BoxGeometry(1.7, 6.4, 2.4), gateMat);
@@ -810,34 +813,32 @@
     });
     const gateBeam = new THREE.Mesh(new THREE.BoxGeometry(15.6, 1.8, 2.8), gateMat);
     gateBeam.position.set(-22, 6.8, -0.5);
-    gateBeam.castShadow = true;
     scene.add(gateBeam);
 
-    const signBoard = new THREE.Mesh(
+    const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(12.5, 1.4),
       new THREE.MeshBasicMaterial({ map: makeSignTexture('당동주공 2-2단지', 'THE PRESTIGE · 당동 대표아파트', '#1e293b', '#facc15', '#facc15') })
     );
-    signBoard.position.set(-22, 6.8, 0.95);
-    scene.add(signBoard);
+    sign.position.set(-22, 6.8, 0.95);
+    scene.add(sign);
 
-    // 2-2단지 4개 동 + 스카이 브릿지 + 회전 왕관
-    createDetailedApartment(-35, -16, 10, 25, 6.8, true);
-    createDetailedApartment(-9, -16, 10, 25, 6.8, true);
-    createDetailedApartment(-35, -37, 10, 28, 6.8, true);
-    createDetailedApartment(-9, -37, 10, 28, 6.8, true);
+    createApartment(-35, -16, 10, 25, 6.8, true);
+    createApartment(-9, -16, 10, 25, 6.8, true);
+    createApartment(-35, -37, 10, 28, 6.8, true);
+    createApartment(-9, -37, 10, 28, 6.8, true);
 
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(18, 2.0, 3.6), gateMat);
     bridge.position.set(-22, 19, -37);
     scene.add(bridge);
 
-    goldenCrownMesh = new THREE.Mesh(
+    crownMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(2.6, 1.8, 2.2, 6),
       new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 0.5, metalness: 0.8, roughness: 0.2 })
     );
-    goldenCrownMesh.position.set(-22, 32, -37);
-    scene.add(goldenCrownMesh);
+    crownMesh.position.set(-22, 32, -37);
+    scene.add(crownMesh);
 
-    // 2-2단지 중앙 분수대 + 물방울 애니메이션
+    // 분수대
     const fBase = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.8, 0.75, 28), new THREE.MeshStandardMaterial({ color: 0xf8fafc }));
     fBase.position.set(-22, 0.45, -24);
     scene.add(fBase);
@@ -853,69 +854,41 @@
       fountainDrops.push({ mesh: dm, angle: (Math.PI * 2 * i) / 18, phase: Math.random() * Math.PI * 2 });
     }
 
-    // 2-2단지 황금 소원나무 (상호작용 가능)
-    const wishTreeGroup = new THREE.Group();
-    const wTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 3.5, 10), new THREE.MeshStandardMaterial({ color: 0x78350f }));
-    wTrunk.position.y = 1.75;
-    wishTreeGroup.add(wTrunk);
-    const wCrown = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(3.2, 1),
-      new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.35, roughness: 0.6 })
-    );
-    wCrown.position.y = 4.8;
-    wishTreeGroup.add(wCrown);
-    wishTreeGroup.position.set(-7, 0, -25);
-    scene.add(wishTreeGroup);
-    interactables.push({ type: 'wishtree', x: -7, z: -25, label: '🌳 2-2단지 소원나무에 떡상 기원하기' });
+    // 소원나무
+    const wt = new THREE.Group();
+    const wTr = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 3.5, 10), new THREE.MeshStandardMaterial({ color: 0x78350f }));
+    wTr.position.y = 1.75;
+    wt.add(wTr);
+    const wCr = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2, 1), new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.35 }));
+    wCr.position.y = 4.8;
+    wt.add(wCr);
+    wt.position.set(-7, 0, -25);
+    scene.add(wt);
+    interactables.push({ type: 'wishtree', x: -7, z: -25, ico: '🌳', txt: '소원기원', name: '2-2단지 소원나무' });
 
-    // 2-2단지 주차장 블랙 SUV 디테일
+    // 2-2단지 주차장 블랙 SUV
     const suv = new THREE.Group();
-    const carBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.9, 4.4), new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.2 }));
-    carBody.position.y = 0.75;
-    carBody.castShadow = true;
-    suv.add(carBody);
-    const carCabin = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.75, 2.6), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.25 }));
-    carCabin.position.set(0, 1.45, -0.2);
-    suv.add(carCabin);
+    const cBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.9, 4.4), new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.2 }));
+    cBody.position.y = 0.75;
+    cBody.castShadow = true;
+    suv.add(cBody);
+    const cCab = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.75, 2.6), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.25 }));
+    cCab.position.set(0, 1.45, -0.2);
+    suv.add(cCab);
     suv.position.set(-39, 0, -6);
     scene.add(suv);
 
     labelTargets.push({ pos: new THREE.Vector3(-22, 35, -26), text: '👑 당동주공 2-2단지 (당동 대표아파트)', isHero: true });
 
-    // 감성 노천 카페 (2-2단지와 3단지 사이)
-    const cafeHouse = new THREE.Mesh(new THREE.BoxGeometry(8, 5, 6), new THREE.MeshStandardMaterial({ color: 0xfef3c7 }));
-    cafeHouse.position.set(4, 2.5, -14);
-    cafeHouse.castShadow = true;
-    scene.add(cafeHouse);
-    const cafeRoof = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.8, 6.8), new THREE.MeshStandardMaterial({ color: 0x92400e }));
-    cafeRoof.position.set(4, 5.3, -14);
-    scene.add(cafeRoof);
-    const cafeSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(6.5, 1.1),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture('당동 힐링 카페', 'COFFEE & DESSERT', '#451a03', '#fef3c7', '#f59e0b') })
-    );
-    cafeSign.position.set(4, 4.2, -10.95);
-    scene.add(cafeSign);
-
-    // 카페 파라솔 테이블
-    const parasolPole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.2, 8), new THREE.MeshStandardMaterial({ color: 0xffffff }));
-    parasolPole.position.set(4, 1.6, -7.5);
-    scene.add(parasolPole);
-    const parasolTop = new THREE.Mesh(new THREE.ConeGeometry(2.4, 0.9, 12), new THREE.MeshStandardMaterial({ color: 0xf97316 }));
-    parasolTop.position.set(4, 3.2, -7.5);
-    scene.add(parasolTop);
-    addBench(4, -6.2, 0, '당동 힐링 카페 테라스');
-
-    // 당동주공 3단지
-    createDetailedApartment(18, 26, 9, 20, 6.2, false);
-    createDetailedApartment(34, 26, 9, 20, 6.2, false);
-    createDetailedApartment(26, 42, 9, 20, 6.2, false);
+    // 주공 3단지 & 4단지
+    createApartment(18, 26, 9, 20, 6.2, false);
+    createApartment(34, 26, 9, 20, 6.2, false);
+    createApartment(26, 42, 9, 20, 6.2, false);
     labelTargets.push({ pos: new THREE.Vector3(26, 23, 32), text: '🏢 당동주공 3단지', isHero: false });
 
-    // 당동주공 4단지
-    createDetailedApartment(60, -16, 9, 21, 6.2, false);
-    createDetailedApartment(76, -16, 9, 21, 6.2, false);
-    createDetailedApartment(68, -33, 9, 21, 6.2, false);
+    createApartment(60, -16, 9, 21, 6.2, false);
+    createApartment(76, -16, 9, 21, 6.2, false);
+    createApartment(68, -33, 9, 21, 6.2, false);
     labelTargets.push({ pos: new THREE.Vector3(68, 24, -22), text: '🏢 당동주공 4단지', isHero: false });
 
     // 용호고등학교
@@ -923,23 +896,18 @@
     school.position.set(-86, 6.25, -24);
     school.castShadow = true;
     scene.add(school);
-    const schoolRoof = new THREE.Mesh(new THREE.BoxGeometry(27, 1.2, 10), new THREE.MeshStandardMaterial({ color: 0x1d4ed8 }));
-    schoolRoof.position.set(-86, 13, -24);
-    scene.add(schoolRoof);
-    const schoolSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(11, 1.4),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture('용호고등학교', '명문 학세권', '#1e3a8a', '#ffffff', '#60a5fa') })
-    );
-    schoolSign.position.set(-86, 10.5, -19.45);
-    scene.add(schoolSign);
+    const sRoof = new THREE.Mesh(new THREE.BoxGeometry(27, 1.2, 10), new THREE.MeshStandardMaterial({ color: 0x1d4ed8 }));
+    sRoof.position.set(-86, 13, -24);
+    scene.add(sRoof);
+    const sSign = new THREE.Mesh(new THREE.PlaneGeometry(11, 1.4), new THREE.MeshBasicMaterial({ map: makeSignTexture('용호고등학교', '명문 학세권', '#1e3a8a', '#ffffff', '#60a5fa') }));
+    sSign.position.set(-86, 10.5, -19.45);
+    scene.add(sSign);
     const field = new THREE.Mesh(new THREE.BoxGeometry(24, 0.16, 16), new THREE.MeshStandardMaterial({ color: 0xd97706 }));
     field.position.set(-86, 0.08, -9);
     scene.add(field);
     labelTargets.push({ pos: new THREE.Vector3(-86, 16.5, -24), text: '🏫 용호고등학교 (명문학군)', isHero: false });
 
-    // 당동체육공원 라벨 & 낚시터 등록
-    labelTargets.push({ pos: new THREE.Vector3(-64, 7.5, 38), text: '🌳 당동체육공원 & 낚시 연못', isHero: false });
-    interactables.push({ type: 'fishing', x: -64, z: 27.5, label: '🎣 체육공원 연못 낚시하기' });
+    labelTargets.push({ pos: new THREE.Vector3(-64, 7.5, 38), text: '🌳 당동체육공원 & 연못', isHero: false });
 
     // 당정역 (1호선)
     const station = new THREE.Mesh(new THREE.BoxGeometry(16, 11.5, 28), new THREE.MeshStandardMaterial({ color: 0x312e81 }));
@@ -949,21 +917,17 @@
     const stRoof = new THREE.Mesh(new THREE.BoxGeometry(19, 1.2, 31), new THREE.MeshStandardMaterial({ color: 0x38bdf8 }));
     stRoof.position.set(112, 11.9, 4);
     scene.add(stRoof);
-    const stSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(11, 1.5),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture('당 정 역', '수도권 전철 1호선', '#1e1b4b', '#38bdf8', '#38bdf8') })
-    );
+    const stSign = new THREE.Mesh(new THREE.PlaneGeometry(11, 1.5), new THREE.MeshBasicMaterial({ map: makeSignTexture('당 정 역', '수도권 전철 1호선', '#1e1b4b', '#38bdf8', '#38bdf8') }));
     stSign.position.set(103.9, 9.2, 4);
     stSign.rotation.y = -Math.PI / 2;
     scene.add(stSign);
     labelTargets.push({ pos: new THREE.Vector3(112, 16, 4), text: '🚉 당정역 (1호선 초역세권)', isHero: false });
 
     // 벤치 & 가로수 & 가로등
-    addBench(-16, -22, -Math.PI / 2, '2-2단지 중앙 분수정원 벤치');
-    addBench(-28, -22, Math.PI / 2, '2-2단지 명품산책로 벤치');
-    addBench(-53, 35, -Math.PI / 4, '당동체육공원 연못 벤치');
-    addBench(26, 17, 0, '주공 3단지 쉼터 벤치');
-    addBench(98, 15, -Math.PI / 2, '당정역 앞 광장 벤치');
+    addBench(-16, -22, -Math.PI / 2, '2-2단지 분수정원 벤치');
+    addBench(-28, -22, Math.PI / 2, '2-2단지 산책로 벤치');
+    addBench(-53, 35, -Math.PI / 4, '체육공원 연못 벤치');
+    addBench(26, 17, 0, '3단지 쉼터 벤치');
 
     for (let x = -92; x <= 102; x += 18) {
       addTree(x, 16, 1.0, x < -45);
@@ -973,13 +937,10 @@
     addTree(-50, 24, 1.25, false);
     addTree(-78, 26, 1.3, true);
     addTree(-52, 50, 1.2, false);
-    addTree(-76, 48, 1.15, false);
   }
+  buildWorld();
 
-  createWorldBase();
-  buildWorldObjects();
-
-  // 1호선 전철
+  // 1호선 전철 & 도로 위 군포 마을버스
   const trainGroup = new THREE.Group();
   const tBody = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.6, 38), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 }));
   tBody.position.y = 2.1;
@@ -990,36 +951,43 @@
   trainGroup.position.set(126, 0, -140);
   scene.add(trainGroup);
 
-  // 6. 고퀄리티 관절형 3D 사람 아바타 생성
-  function createHumanAvatar() {
-    const root = new THREE.Group();
+  const townBus = new THREE.Group();
+  const bBody = new THREE.Mesh(new THREE.BoxGeometry(6.2, 2.3, 2.2), new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.4 }));
+  bBody.position.y = 1.45;
+  bBody.castShadow = true;
+  townBus.add(bBody);
+  const bWin = new THREE.Mesh(new THREE.BoxGeometry(6.28, 0.8, 2.26), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+  bWin.position.y = 1.85;
+  townBus.add(bWin);
+  townBus.position.set(-90, 0, 10.5);
+  scene.add(townBus);
 
+  // 5. 고퀄리티 관절형 3D 사람 아바타 생성기 (플레이어 & 친구 공용)
+  function createHumanRig(jacketColor = 0xf59e0b, pantsColor = 0x1e3a8a, withWeapon = true) {
+    const root = new THREE.Group();
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.55 });
     const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
     const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
-    const jacketMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.7 });
+    const jacketMat = new THREE.MeshStandardMaterial({ color: jacketColor, roughness: 0.48 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.7 });
     const shoeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
 
-    // 몸통 (자켓 + 이너)
     const torso = new THREE.Group();
     torso.position.y = 1.45;
     const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.32, 0.95, 16), jacketMat);
     chest.castShadow = true;
     torso.add(chest);
-    const innerShirt = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.88, 0.66), shirtMat);
-    torso.add(innerShirt);
+    const inner = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.88, 0.66), shirtMat);
+    torso.add(inner);
     root.add(torso);
 
-    // 머리 & 헤어 & 얼굴 표정
     const headGroup = new THREE.Group();
     headGroup.position.y = 2.28;
     const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 20), skinMat);
     headMesh.castShadow = true;
     headGroup.add(headMesh);
 
-    // 입체 헤어스타일
     const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.45, 18, 18, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
     hairBack.rotation.x = -0.25;
     hairBack.position.y = 0.04;
@@ -1029,7 +997,6 @@
     hairFront.position.set(0, 0.28, 0.32);
     headGroup.add(hairFront);
 
-    // 눈 (전방 +Z 방향)
     [-0.14, 0.14].forEach(ex => {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), eyeMat);
       eye.position.set(ex, 0.02, 0.39);
@@ -1037,43 +1004,34 @@
     });
     root.add(headGroup);
 
-    // 팔 생성 헬퍼 (어깨 관절 피벗)
     function makeArm(side) {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.46, 1.85, 0);
-
       const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.11, 0.52, 12), jacketMat);
       sleeve.position.y = -0.26;
       sleeve.castShadow = true;
       pivot.add(sleeve);
-
-      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.35, 12), skinMat);
-      forearm.position.y = -0.65;
-      pivot.add(forearm);
-
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.35, 12), skinMat);
+      arm.position.y = -0.65;
+      pivot.add(arm);
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 12), skinMat);
       hand.position.y = -0.84;
       pivot.add(hand);
-
       root.add(pivot);
       return pivot;
     }
 
-    // 다리 생성 헬퍼 (고관절 피벗)
     function makeLeg(side) {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.19, 0.98, 0);
-
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.82, 12), pantsMat);
       leg.position.y = -0.41;
       leg.castShadow = true;
       pivot.add(leg);
-
       const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.42), shoeMat);
       shoe.position.set(0, -0.88, 0.08);
       shoe.castShadow = true;
       pivot.add(shoe);
-
       root.add(pivot);
       return pivot;
     }
@@ -1083,149 +1041,338 @@
     const leftLeg = makeLeg(-1);
     const rightLeg = makeLeg(1);
 
-    // 낚싯대 소품 (낚시할 때만 표시)
-    const rodGroup = new THREE.Group();
-    const rodStick = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.02, 0.045, 3.6, 8),
-      new THREE.MeshStandardMaterial({ color: 0x78350f })
-    );
-    rodStick.position.set(0, 1.6, 0.9);
-    rodStick.rotation.x = 0.65;
-    rodGroup.add(rodStick);
-    rodGroup.position.set(0, -0.8, 0.1);
-    rodGroup.visible = false;
-    rightArm.add(rodGroup);
+    // 황금 에너지 검 (공격 시 빛남)
+    let swordGroup = null;
+    let rodGroup = null;
+    if (withWeapon) {
+      swordGroup = new THREE.Group();
+      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.35, 8), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+      hilt.rotation.x = Math.PI / 2;
+      swordGroup.add(hilt);
 
-    // 발밑 은은한 골드 오라 링
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.16, 1.55),
+        new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.75 })
+      );
+      blade.position.z = 0.85;
+      swordGroup.add(blade);
+      swordGroup.position.set(0, -0.82, 0.1);
+      rightArm.add(swordGroup);
+
+      // 낚싯대
+      rodGroup = new THREE.Group();
+      const rodStick = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.045, 3.6, 8), new THREE.MeshStandardMaterial({ color: 0x78350f }));
+      rodStick.position.set(0, 1.6, 0.9);
+      rodStick.rotation.x = 0.65;
+      rodGroup.add(rodStick);
+      rodGroup.position.set(0, -0.8, 0.1);
+      rodGroup.visible = false;
+      rightArm.add(rodGroup);
+    }
+
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.75, 0.96, 28),
-      new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+      new THREE.MeshBasicMaterial({ color: jacketColor, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.05;
     root.add(ring);
 
-    root.position.set(-22, 0, -9);
     scene.add(root);
-    return { root, torso, headGroup, leftArm, rightArm, leftLeg, rightLeg, rodGroup };
+    return { root, torso, headGroup, leftArm, rightArm, leftLeg, rightLeg, swordGroup, rodGroup };
   }
 
-  const avatar = createHumanAvatar();
+  // 플레이어 캐릭터
+  const myId = 'u_' + Math.random().toString(36).slice(2, 8);
+  let myNick = '2-2단지대장';
+  let myRoom = '당동2-2';
+  let myHp = 100;
+  let myCoins = 0;
+  let myChatText = '';
+  let myChatTimer = 0;
 
-  // 7. 동네 주민 NPC들 (생동감 있는 말풍선)
+  const player = createHumanRig(0xf59e0b, 0x1e3a8a, true);
+  player.root.position.set(-22, 0, -9);
+
+  // 내 이름표 DOM
+  const myTagEl = document.createElement('div');
+  myTagEl.className = 'entity-tag';
+  myTagEl.innerHTML = `<div class="entity-chat" style="display:none;"></div><div class="entity-name" id="my-name-tag">👑 ${myNick}</div>`;
+  overlayLayer.appendChild(myTagEl);
+
+  // 6. 실시간 친구 멀티플레이 (MQTT over WebSocket - 별도 서버 불필요)
+  let mqttClient = null;
+  const remoteFriends = {}; // id -> { rig, tagEl, lastSeen, targetX, targetZ, targetRy, walkPhase, attackTimer }
+
+  function connectMultiplayer(nick, room) {
+    myNick = nick || '2-2단지주민';
+    myRoom = room || '당동2-2';
+    document.getElementById('my-name-tag').textContent = `👑 ${myNick}`;
+
+    if (typeof mqtt === 'undefined') return;
+    try {
+      const topicBase = `dangdong_metaverse_2026/${encodeURIComponent(myRoom)}`;
+      mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+        clientId: myId,
+        clean: true,
+        connectTimeout: 5000,
+        reconnectPeriod: 4000
+      });
+
+      mqttClient.on('connect', () => {
+        mqttClient.subscribe(`${topicBase}/state/+`);
+        showToast(`🌐 [${myRoom}] 방 연결 완료! 같은 방 친구들과 실시간으로 만날 수 있습니다.`);
+      });
+
+      mqttClient.on('message', (topic, payload) => {
+        try {
+          const data = JSON.parse(payload.toString());
+          if (!data || data.id === myId) return;
+
+          let f = remoteFriends[data.id];
+          if (!f) {
+            const rig = createHumanRig(0x0ea5e9, 0x0f172a, true);
+            rig.root.position.set(data.x, 0, data.z);
+            const tagEl = document.createElement('div');
+            tagEl.className = 'entity-tag';
+            tagEl.innerHTML = `<div class="entity-chat" style="display:none;"></div><div class="entity-name friend">🤝 ${data.nick}</div>`;
+            overlayLayer.appendChild(tagEl);
+
+            f = remoteFriends[data.id] = {
+              rig, tagEl,
+              lastSeen: Date.now(),
+              targetX: data.x, targetZ: data.z, targetRy: data.ry || 0,
+              walkPhase: 0, attackTimer: 0
+            };
+            showToast(`🎉 친구 [${data.nick}] 님이 당동 월드에 입장했습니다!`);
+            playChime(659.25, 1.2, 0.08);
+          }
+
+          f.lastSeen = Date.now();
+          f.targetX = data.x;
+          f.targetZ = data.z;
+          f.targetRy = data.ry || 0;
+          if (data.atk) f.attackTimer = 14;
+
+          const nameDiv = f.tagEl.querySelector('.entity-name');
+          if (nameDiv) nameDiv.textContent = `🤝 ${data.nick}`;
+          const chatDiv = f.tagEl.querySelector('.entity-chat');
+          if (chatDiv) {
+            if (data.chat) {
+              chatDiv.style.display = 'block';
+              chatDiv.textContent = data.chat;
+            } else {
+              chatDiv.style.display = 'none';
+            }
+          }
+        } catch (err) {}
+      });
+
+      // 내 위치/상태 주기적 브로드캐스트
+      setInterval(() => {
+        if (!mqttClient || !mqttClient.connected) return;
+        const msg = JSON.stringify({
+          id: myId,
+          nick: myNick,
+          x: +player.root.position.x.toFixed(2),
+          z: +player.root.position.z.toFixed(2),
+          ry: +player.root.rotation.y.toFixed(2),
+          atk: attackAnimTimer > 8,
+          chat: myChatTimer > 0 ? myChatText : ''
+        });
+        mqttClient.publish(`${topicBase}/state/${myId}`, msg);
+
+        // 오래된 친구 정리 & 동시접속 인원 갱신
+        const now = Date.now();
+        let count = 1;
+        Object.keys(remoteFriends).forEach(fid => {
+          if (now - remoteFriends[fid].lastSeen > 5500) {
+            scene.remove(remoteFriends[fid].rig.root);
+            remoteFriends[fid].tagEl.remove();
+            delete remoteFriends[fid];
+          } else {
+            count++;
+          }
+        });
+        document.getElementById('stat-online').textContent = count > 1 ? `${count}명 접속중` : '1명 (나)';
+      }, 110);
+    } catch (e) {}
+  }
+
+  // 7. 공격 가능한 NPC & 빌런 시스템
   const npcs = [];
-  const npcBubblesLayer = document.getElementById('labels-layer');
+  function spawnNPC(opts) {
+    const rig = createHumanRig(opts.color, opts.isVillain ? 0x18181b : 0x334155, false);
+    rig.root.position.set(opts.x, 0, opts.z);
 
-  function createNPC(name, x, z, shirtColor, msg, patrolAxis = null, minV = 0, maxV = 0) {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.32, 0.95, 14), new THREE.MeshStandardMaterial({ color: shirtColor }));
-    body.position.y = 1.45;
-    body.castShadow = true;
-    g.add(body);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.4, 16, 16), new THREE.MeshStandardMaterial({ color: 0xfde68a }));
-    head.position.y = 2.25;
-    g.add(head);
-    const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.26, 0.95, 14), new THREE.MeshStandardMaterial({ color: 0x334155 }));
-    legs.position.y = 0.5;
-    g.add(legs);
+    const tagEl = document.createElement('div');
+    tagEl.className = 'entity-tag';
+    tagEl.innerHTML = `
+      <div class="entity-chat" style="display:none;"></div>
+      <div class="entity-name ${opts.isVillain ? 'villain' : ''}">${opts.isVillain ? '😈 ' : '😊 '}${opts.name}</div>
+      <div class="hp-track"><div class="hp-fill ${opts.isVillain ? 'villain' : ''}"></div></div>
+    `;
+    overlayLayer.appendChild(tagEl);
 
-    g.position.set(x, 0, z);
-    scene.add(g);
-
-    const bubble = document.createElement('div');
-    bubble.className = 'npc-bubble';
-    bubble.textContent = `${name}: "${msg}"`;
-    npcBubblesLayer.appendChild(bubble);
-
-    npcs.push({ mesh: g, name, msg, bubble, axis: patrolAxis, minV, maxV, dir: 1 });
+    npcs.push({
+      ...opts,
+      rig,
+      tagEl,
+      homeX: opts.x,
+      homeZ: opts.z,
+      hp: opts.maxHp,
+      deadTimer: 0,
+      hitFlash: 0,
+      aggro: opts.isVillain,
+      atkCooldown: 0,
+      walkPhase: Math.random() * 6.28,
+      dir: 1,
+      chatMsg: opts.idleMsg,
+      chatTimer: 0
+    });
   }
 
-  createNPC('2-2단지 입주민', -15, -18, 0xfacc15, '우리 2-2단지가 역시 당동 최고 대장주죠!', 'x', -28, -12);
-  createNPC('공인중개사 박소장', 2, -2, 0x38bdf8, '2-2단지 매수 문의가 오늘도 줄을 섰어요!', 'x', -8, 16);
-  createNPC('용호고 수험생', -76, -12, 0x60a5fa, '용호고 바로 옆이라 통학하기 최고예요!', 'x', -88, -68);
-  createNPC('체육공원 산책러', -56, 30, 0x4ade80, '연못 데크에서 낚시하면 황금잉어가 나온대요!', 'z', 26, 44);
-  createNPC('당정역 역무원', 102, 4, 0xa78bfa, '1호선 당정역 역세권 프리미엄 든든합니다!', null, 0, 0);
+  // 동네 주민 NPC & 전투 가능한 빌런 NPC 배치
+  spawnNPC({ name: '부동산 하락론자 빌런', x: -4, z: -12, color: 0xdc2626, maxHp: 100, isVillain: true, reward: 50, idleMsg: '당동 시세는 거품이야! 크크크!' });
+  spawnNPC({ name: '단타 투기꾼', x: 38, z: 12, color: 0x991b1b, maxHp: 90, isVillain: true, reward: 45, idleMsg: '단타 치고 빠질 거라고!' });
+  spawnNPC({ name: '골목 불량배 대장', x: -72, z: 2, color: 0x7f1d1d, maxHp: 120, isVillain: true, reward: 65, idleMsg: '이 구역은 내 구역이다!' });
+  spawnNPC({ name: '2-2단지 입주민 대표', x: -16, z: -20, color: 0xfacc15, maxHp: 80, isVillain: false, reward: 20, idleMsg: '우리 2-2단지가 역시 당동 최고죠!' });
+  spawnNPC({ name: '공인중개사 박소장', x: 8, z: -2, color: 0x38bdf8, maxHp: 80, isVillain: false, reward: 20, idleMsg: '2-2단지 매수 문의가 폭주하고 있어요!' });
+  spawnNPC({ name: '용호고 수험생', x: -80, z: -12, color: 0x60a5fa, maxHp: 70, isVillain: false, reward: 15, idleMsg: '용호고 명문학군 파이팅!' });
 
-  // 8. 채집 가능한 행운 아이템 (네잎클로버 & 벚꽃잎)
-  const luckyItems = [];
-  const cloverMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.65 });
-  const petalMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0xec4899, emissiveIntensity: 0.55 });
-
-  function spawnLuckyItem() {
-    const isClover = Math.random() > 0.35;
-    const mesh = new THREE.Mesh(
-      isClover ? new THREE.OctahedronGeometry(0.45, 0) : new THREE.DodecahedronGeometry(0.38, 0),
-      isClover ? cloverMat : petalMat
-    );
-    const x = -92 + Math.random() * 195;
-    const z = -42 + Math.random() * 88;
-    mesh.position.set(x, 0.7, z);
-    scene.add(mesh);
-    luckyItems.push({ mesh, isClover, phase: Math.random() * Math.PI * 2 });
-  }
-  for (let i = 0; i < 24; i++) spawnLuckyItem();
-
-  // 9. 상태 관리 (스탬프 투어, 낚시, 채집, 풍등)
-  const stamps = [
-    { id: '2-2', name: '👑 주공 2-2단지 광장', x: -22, z: -15, r: 22, done: true },
-    { id: 'school', name: '🏫 용호고등학교', x: -84, z: -12, r: 20, done: false },
-    { id: 'park', name: '🌳 당동체육공원', x: -64, z: 34, r: 20, done: false },
-    { id: 'c34', name: '🏢 주공 3·4단지 길', x: 42, z: 6, r: 24, done: false },
-    { id: 'station', name: '🚉 당정역 (1호선)', x: 104, z: 4, r: 20, done: false }
-  ];
-  const caughtFishMap = {};
-  let luckCount = 0;
-  let fishTotal = 0;
-  let lanternTotal = 0;
-
-  const toastEl = document.getElementById('toast-msg');
-  let toastTimer = null;
-  function showToast(msg) {
-    toastEl.textContent = msg;
-    toastEl.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3800);
+  // 데미지 팝업 표시
+  function showDamagePopup(worldPos, text, isPlayerHit = false) {
+    const tv = worldPos.clone().project(camera);
+    if (tv.z > 1) return;
+    const el = document.createElement('div');
+    el.className = 'dmg-popup' + (isPlayerHit ? ' player-hit' : '');
+    el.textContent = text;
+    el.style.left = `${(tv.x * 0.5 + 0.5) * window.innerWidth}px`;
+    el.style.top = `${(-tv.y * 0.5 + 0.5) * window.innerHeight}px`;
+    overlayLayer.appendChild(el);
+    setTimeout(() => el.remove(), 750);
   }
 
-  function updateStatsUI() {
-    const doneCount = stamps.filter(s => s.done).length;
-    document.getElementById('stat-stamps').textContent = `${doneCount} / ${stamps.length}`;
-    document.getElementById('stat-luck').textContent = `${luckCount} 개`;
-    document.getElementById('stat-fish').textContent = `${fishTotal} 마리`;
+  // 3D 검기 & 기공파 이펙트
+  const slashRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.1, 2.7, 24, 1, -Math.PI * 0.45, Math.PI * 0.9),
+    new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide, transparent: true, opacity: 0 })
+  );
+  slashRing.rotation.x = -Math.PI / 2;
+  slashRing.position.y = 1.25;
+  player.root.add(slashRing);
+
+  const shockwaveMesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.6, 1.4, 32),
+    new THREE.MeshBasicMaterial({ color: 0xc084fc, side: THREE.DoubleSide, transparent: true, opacity: 0 })
+  );
+  shockwaveMesh.rotation.x = -Math.PI / 2;
+  shockwaveMesh.position.y = 0.25;
+  scene.add(shockwaveMesh);
+  let shockwaveTimer = 0;
+
+  let attackAnimTimer = 0;
+  let skillCooldown = 0;
+
+  function performAttack() {
+    if (playerState === 'fishing') stopFishing();
+    if (playerState === 'sitting') standUp();
+    if (attackAnimTimer > 4) return;
+
+    attackAnimTimer = 16;
+    slashRing.material.opacity = 0.92;
+    playTone(320, 0.22, 0.08, 'sawtooth');
+
+    const px = player.root.position.x;
+    const pz = player.root.position.z;
+    const fwdX = Math.sin(player.root.rotation.y);
+    const fwdZ = Math.cos(player.root.rotation.y);
+
+    let hitAny = false;
+    npcs.forEach(n => {
+      if (n.deadTimer > 0) return;
+      const dx = n.rig.root.position.x - px;
+      const dz = n.rig.root.position.z - pz;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 4.2) {
+        const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
+        if (dot > 0.15 || dist < 1.8) {
+          hitAny = true;
+          const dmg = 28 + Math.floor(Math.random() * 12);
+          damageNPC(n, dmg, dx, dz);
+        }
+      }
+    });
+
+    if (hitAny) playTone(520, 0.18, 0.09, 'square');
   }
 
-  // 소원 풍등 날리기
-  const lanterns = [];
-  const wishMessages = [
-    '👑 당동주공 2-2단지, 군포 당동 최고 대표아파트 떡상 기원!',
-    '✨ 용호고 명문학군·체육공원 품은 2-2단지의 눈부신 미래!',
-    '🏮 우리 가족 모두 건강하고 웃음 가득한 나날이 되길!',
-    '🌟 당정역~용호고 벨트 대장주 주공 2-2단지 만세!'
-  ];
-  function launchLantern(customText = null) {
-    const lg = new THREE.Group();
-    const lMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.55, 0.42, 1.15, 12),
-      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf97316, emissiveIntensity: 1.2, transparent: true, opacity: 0.92 })
-    );
-    lg.add(lMesh);
-    lg.position.set(avatar.root.position.x + (Math.random() - 0.5) * 1.8, 3.2, avatar.root.position.z + (Math.random() - 0.5) * 1.8);
-    scene.add(lg);
-    lanterns.push({ mesh: lg, speed: 0.048 + Math.random() * 0.02, phase: Math.random() * 6.28, life: 700 });
+  function performSkill() {
+    if (skillCooldown > 0) return;
+    if (playerState === 'fishing') stopFishing();
+    if (playerState === 'sitting') standUp();
 
-    lanternTotal++;
-    playChime(523.25, 1.8, 0.08);
-    setTimeout(() => playChime(659.25, 2.2, 0.08), 160);
-    showToast(customText || wishMessages[(lanternTotal - 1) % wishMessages.length]);
+    skillCooldown = 180; // 3초 쿨타임
+    attackAnimTimer = 18;
+    shockwaveTimer = 24;
+    shockwaveMesh.position.set(player.root.position.x, 0.25, player.root.position.z);
+    shockwaveMesh.scale.set(1, 1, 1);
+    shockwaveMesh.material.opacity = 0.95;
+
+    playTone(587.33, 0.5, 0.1, 'triangle');
+    setTimeout(() => playTone(880, 0.6, 0.1, 'triangle'), 90);
+    setChatBubble('⚡ 당동 2-2단지 떡상 기공파!!');
+
+    const px = player.root.position.x;
+    const pz = player.root.position.z;
+    npcs.forEach(n => {
+      if (n.deadTimer > 0) return;
+      const dx = n.rig.root.position.x - px;
+      const dz = n.rig.root.position.z - pz;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 7.5) {
+        damageNPC(n, 55, dx, dz);
+      }
+    });
   }
-  document.getElementById('btn-lantern').addEventListener('click', () => launchLantern());
 
-  // 10. 연못 낚시 시스템
+  function damageNPC(n, dmg, dx, dz) {
+    n.hp = Math.max(0, n.hp - dmg);
+    n.hitFlash = 10;
+    n.aggro = true;
+    n.chatMsg = n.isVillain ? '으악! 2-2단지 대장주 파워가 너무 강해!' : '앗, 대련 신청인가요! 저도 질 수 없죠!';
+    n.chatTimer = 130;
+
+    // 넉백
+    const len = Math.hypot(dx, dz) || 1;
+    n.rig.root.position.x += (dx / len) * 1.4;
+    n.rig.root.position.z += (dz / len) * 1.4;
+
+    showDamagePopup(new THREE.Vector3(n.rig.root.position.x, 2.9, n.rig.root.position.z), `-${dmg}!`);
+
+    const hpBar = n.tagEl.querySelector('.hp-fill');
+    if (hpBar) hpBar.style.width = `${(n.hp / n.maxHp) * 100}%`;
+
+    if (n.hp <= 0) {
+      n.deadTimer = 360; // 6초 후 리스폰
+      n.rig.root.visible = false;
+      n.tagEl.style.display = 'none';
+      myCoins += n.reward;
+      myHp = Math.min(100, myHp + 15);
+      updateTopStats();
+      playTone(784, 0.6, 0.09);
+      showToast(`🏆 [${n.name}] 제압 성공! 호재 코인 +${n.reward}C & 체력 회복!`);
+    }
+  }
+
+  document.getElementById('btn-attack').addEventListener('click', performAttack);
+  document.getElementById('btn-skill').addEventListener('click', performSkill);
+
+  // 8. 낚시, 벤치, 소원나무, 풍등, 채팅
   let playerState = 'idle'; // 'idle' | 'sitting' | 'fishing'
-  let fishPhase = 'none';   // 'waiting' | 'bite'
+  let fishPhase = 'none';
   let fishTimer = null;
 
-  // 연못 찌(Bobber) & 낚싯줄
   const bobberMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.26, 12, 12),
     new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.5 })
@@ -1238,48 +1385,40 @@
   fishingLine.visible = false;
   scene.add(fishingLine);
 
-  const fishPool = [
-    { name: '🐟 평온한 피라미', desc: '연못에서 여유롭게 헤엄치는 작은 친구' },
-    { name: '🐠 무지개 송어', desc: '햇살을 받아 무지갯빛으로 빛나는 물고기' },
-    { name: '🐢 복을 부르는 남생이', desc: '장수와 평안을 상징하는 당동 연못의 수호자' },
-    { name: '🐉 황금 잉어 대왕', desc: '★특급 길조★ 당동주공 2-2단지 대박 떡상의 징조!' }
-  ];
-
   function startFishing() {
     playerState = 'fishing';
     fishPhase = 'waiting';
-    avatar.root.position.set(-64, 0.25, 26.8);
-    avatar.root.rotation.y = 0; // 연못(+Z) 바라보기
-    avatar.rodGroup.visible = true;
-    avatar.rightArm.rotation.x = -0.85;
+    player.root.position.set(-64, 0.25, 26.8);
+    player.root.rotation.y = 0;
+    if (player.swordGroup) player.swordGroup.visible = false;
+    if (player.rodGroup) player.rodGroup.visible = true;
+    player.rightArm.rotation.x = -0.85;
 
     bobberMesh.position.set(-64 + (Math.random() - 0.5) * 2.5, 0.42, 33.5);
     bobberMesh.visible = true;
     fishingLine.visible = true;
+    showToast('🎣 연못에 찌를 던졌습니다! 입질이 오면 [낚아채기]를 누르세요.');
 
-    showToast('🎣 찌를 던졌습니다! 물고기가 입질할 때까지 잠시 여유를 즐기세요...');
     clearTimeout(fishTimer);
     fishTimer = setTimeout(() => {
       if (playerState !== 'fishing') return;
       fishPhase = 'bite';
-      playChime(783.99, 1.2, 0.1);
-      showToast('❗ 입질이 왔습니다! 지금 바로 [낚아채기] 버튼을 누르세요!');
-    }, 2600 + Math.random() * 2200);
+      playTone(783.99, 0.8, 0.09);
+      showToast('❗ 물고기가 물었습니다! 지금 [낚아채기] 버튼을 누르세요!');
+    }, 2400 + Math.random() * 2000);
   }
 
-  function reelInFish() {
+  function reelFish() {
     if (fishPhase === 'bite') {
-      const catchItem = fishPool[Math.floor(Math.random() * fishPool.length)];
-      caughtFishMap[catchItem.name] = (caughtFishMap[catchItem.name] || 0) + 1;
-      fishTotal++;
-      updateStatsUI();
-      playChime(587.33, 1.5, 0.09);
-      setTimeout(() => playChime(880, 2.0, 0.09), 150);
-      showToast(`🎉 월척 성공! [${catchItem.name}] 획득! (${catchItem.desc})`);
-      emoteType = 'cheer';
-      emoteTimer = 70;
+      const fishes = ['🐟 평온한 피라미', '🐠 무지개 송어', '🐢 복 남생이', '🐉 황금 잉어 대왕 (2-2단지 대박길조)'];
+      const caught = fishes[Math.floor(Math.random() * fishes.length)];
+      myCoins += 40;
+      myHp = Math.min(100, myHp + 20);
+      updateTopStats();
+      playTone(880, 1.0, 0.09);
+      showToast(`🎉 월척 성공! [${caught}] 획득! (+40C)`);
     } else {
-      showToast('앗, 아직 입질이 오기 전이었어요! 낚시를 마칩니다.');
+      showToast('아직 입질이 오기 전이었어요! 낚시를 마칩니다.');
     }
     stopFishing();
   }
@@ -1288,125 +1427,156 @@
     clearTimeout(fishTimer);
     playerState = 'idle';
     fishPhase = 'none';
-    avatar.rodGroup.visible = false;
-    avatar.rightArm.rotation.x = 0;
+    if (player.rodGroup) player.rodGroup.visible = false;
+    if (player.swordGroup) player.swordGroup.visible = true;
+    player.rightArm.rotation.x = 0;
     bobberMesh.visible = false;
     fishingLine.visible = false;
   }
 
-  // 11. 컨텍스트 상호작용 (낚시, 소원나무, 벤치)
-  let nearestInteract = null;
-  const contextBtn = document.getElementById('btn-context');
+  function standUp() {
+    playerState = 'idle';
+    player.root.position.y = 0;
+    player.leftLeg.rotation.x = 0;
+    player.rightLeg.rotation.x = 0;
+  }
 
-  function updateContextCheck() {
+  let nearSpot = null;
+  function updateContextSpot() {
+    const icoEl = document.getElementById('inter-ico');
+    const txtEl = document.getElementById('inter-txt');
+    const btnEl = document.getElementById('btn-interact');
+
     if (playerState === 'fishing') {
-      contextBtn.classList.add('highlight');
-      contextBtn.textContent = fishPhase === 'bite' ? '❗ 지금 낚아채기!' : '🎣 낚시 거두기';
+      btnEl.classList.add('active-spot');
+      icoEl.textContent = fishPhase === 'bite' ? '❗' : '🎣';
+      txtEl.textContent = fishPhase === 'bite' ? '낚아채기' : '거두기';
       return;
     }
     if (playerState === 'sitting') {
-      contextBtn.classList.add('highlight');
-      contextBtn.textContent = '🚶 자리에서 일어나기';
+      btnEl.classList.add('active-spot');
+      icoEl.textContent = '🚶';
+      txtEl.textContent = '일어나기';
       return;
     }
 
     let found = null;
-    let bestD = 7.5;
-    interactables.forEach(item => {
-      const d = Math.hypot(avatar.root.position.x - item.x, avatar.root.position.z - item.z);
-      if (d < bestD) { bestD = d; found = item; }
+    let bestD = 7.2;
+    interactables.forEach(it => {
+      const d = Math.hypot(player.root.position.x - it.x, player.root.position.z - it.z);
+      if (d < bestD) { bestD = d; found = it; }
     });
-    nearestInteract = found;
+    nearSpot = found;
 
     if (found) {
-      contextBtn.classList.add('highlight');
-      contextBtn.textContent = found.label;
+      btnEl.classList.add('active-spot');
+      icoEl.textContent = found.ico;
+      txtEl.textContent = found.txt;
     } else {
-      contextBtn.classList.remove('highlight');
-      contextBtn.textContent = '🦘 점프하기';
+      btnEl.classList.remove('active-spot');
+      icoEl.textContent = '👋';
+      txtEl.textContent = '인사하기';
     }
   }
 
-  function triggerContextAction() {
-    if (playerState === 'fishing') {
-      reelInFish();
+  document.getElementById('btn-interact').addEventListener('click', () => {
+    if (playerState === 'fishing') { reelFish(); return; }
+    if (playerState === 'sitting') { standUp(); showToast('산책을 이어갑니다 🚶'); return; }
+    if (!nearSpot) {
+      setChatBubble('안녕하세요! 당동 2-2단지 주민입니다 👋');
       return;
     }
-    if (playerState === 'sitting') {
-      playerState = 'idle';
-      avatar.root.position.y = 0;
-      avatar.leftLeg.rotation.x = 0;
-      avatar.rightLeg.rotation.x = 0;
-      showToast('산책을 다시 이어갑니다 🚶');
-      return;
-    }
-    if (!nearestInteract) {
-      triggerJump();
-      return;
-    }
-
-    if (nearestInteract.type === 'fishing') {
-      startFishing();
-    } else if (nearestInteract.type === 'wishtree') {
-      emoteType = 'cheer';
-      emoteTimer = 80;
-      launchLantern('🌳 2-2단지 소원나무에 황금 리본을 걸었습니다! 당동 1등 단지 기원!');
-    } else if (nearestInteract.type === 'bench') {
+    if (nearSpot.type === 'fishing') startFishing();
+    else if (nearSpot.type === 'wishtree') {
+      launchLantern('🌳 2-2단지 소원나무에 떡상 리본을 걸었습니다!');
+    } else if (nearSpot.type === 'bench') {
       playerState = 'sitting';
-      avatar.root.position.set(nearestInteract.x, 0.42, nearestInteract.z);
-      avatar.root.rotation.y = nearestInteract.rotY;
-      avatar.leftLeg.rotation.x = -Math.PI / 2;
-      avatar.rightLeg.rotation.x = -Math.PI / 2;
-      playChime(392.0, 2.2, 0.06);
-      showToast(`🌿 ${nearestInteract.name}에 앉아 여유롭게 풍경을 감상합니다...`);
+      player.root.position.set(nearSpot.x, 0.42, nearSpot.z);
+      player.root.rotation.y = nearSpot.rotY;
+      player.leftLeg.rotation.x = -Math.PI / 2;
+      player.rightLeg.rotation.x = -Math.PI / 2;
+      myHp = Math.min(100, myHp + 25);
+      updateTopStats();
+      showToast(`🌿 ${nearSpot.name}에 앉아 체력을 회복합니다...`);
     }
-  }
-  contextBtn.addEventListener('click', triggerContextAction);
-
-  // 12. 점프 & 이모트
-  let vy = 0;
-  let isGrounded = true;
-  let emoteType = 'none';
-  let emoteTimer = 0;
-
-  function triggerJump() {
-    if (playerState !== 'idle') return;
-    if (isGrounded) {
-      vy = 0.24;
-      isGrounded = false;
-      playChime(440, 0.4, 0.04);
-    }
-  }
-
-  document.querySelectorAll('.emote-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const em = btn.dataset.emote;
-      if (em === 'jump') { triggerJump(); return; }
-      if (playerState !== 'idle') return;
-      emoteType = em;
-      emoteTimer = 95;
-      if (em === 'cheer') {
-        playChime(587.33, 1.4, 0.07);
-        showToast('🙌 당동주공 2-2단지 대표아파트 떡상 만세!');
-      } else if (em === 'wave') {
-        showToast('👋 동네 이웃들에게 반갑게 인사를 건넵니다!');
-      } else if (em === 'dance') {
-        showToast('💃 산책길 오르골 선율에 맞춰 리듬을 탑니다~');
-      }
-    });
   });
 
-  // 13. 입력 & 360도 카메라 오빗 컨트롤
-  let camYaw = 0;
-  let camPitch = 0.38;
-  let camDist = 17;
+  // 풍등 날리기
+  const lanterns = [];
+  function launchLantern(msg = '🏮 당동주공 2-2단지 대표아파트 떡상 기원 풍등!') {
+    const lg = new THREE.Group();
+    const m = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.42, 1.15, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf97316, emissiveIntensity: 1.2, transparent: true, opacity: 0.92 })
+    );
+    lg.add(m);
+    lg.position.set(player.root.position.x + (Math.random() - 0.5) * 1.8, 3.2, player.root.position.z + (Math.random() - 0.5) * 1.8);
+    scene.add(lg);
+    lanterns.push({ mesh: lg, speed: 0.048, phase: Math.random() * 6.28, life: 680 });
+    playTone(659.25, 1.6, 0.07);
+    showToast(msg);
+  }
+  document.getElementById('btn-lantern').addEventListener('click', () => launchLantern());
 
+  document.getElementById('btn-cheer').addEventListener('click', () => {
+    setChatBubble('🙌 당동주공 2-2단지 최고 랜드마크 가즈아!');
+    playTone(587.33, 1.2, 0.07);
+  });
+
+  function setChatBubble(text) {
+    myChatText = text;
+    myChatTimer = 240;
+    const cDiv = myTagEl.querySelector('.entity-chat');
+    if (cDiv) { cDiv.style.display = 'block'; cDiv.textContent = text; }
+  }
+
+  // 채팅 모달
+  const chatModal = document.getElementById('chat-modal');
+  const chatInput = document.getElementById('chat-input');
+  document.getElementById('btn-chat').addEventListener('click', () => {
+    chatModal.style.display = 'flex';
+    setTimeout(() => chatInput.focus(), 50);
+  });
+  document.getElementById('chat-close-btn').addEventListener('click', () => { chatModal.style.display = 'none'; });
+  function submitChat() {
+    const v = chatInput.value.trim();
+    if (v) { setChatBubble(v); chatInput.value = ''; }
+    chatModal.style.display = 'none';
+  }
+  document.getElementById('chat-send-btn').addEventListener('click', submitChat);
+  chatInput.addEventListener('keydown', e => { if (e.key === 'Enter') submitChat(); });
+
+  // 상단 알림 & UI 업데이트
+  const toastEl = document.getElementById('toast-msg');
+  let toastTimeout = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => toastEl.classList.remove('show'), 3600);
+  }
+
+  function updateTopStats() {
+    document.getElementById('stat-hp').textContent = `${myHp} HP`;
+    document.getElementById('stat-coin').textContent = `${myCoins} C`;
+  }
+
+  // 9. 점프 & 입력 & 360도 카메라
+  let vy = 0, isGrounded = true;
+  function triggerJump() {
+    if (playerState !== 'idle') return;
+    if (isGrounded) { vy = 0.24; isGrounded = false; playTone(440, 0.35, 0.04); }
+  }
+  document.getElementById('btn-jump').addEventListener('click', triggerJump);
+
+  let camYaw = 0, camPitch = 0.38, camDist = 17;
   const keys = {};
   window.addEventListener('keydown', e => {
+    if (document.activeElement === chatInput || document.activeElement.tagName === 'INPUT') return;
     keys[e.code] = true;
     if (e.code === 'Space') { e.preventDefault(); triggerJump(); }
-    if (e.code === 'KeyE' || e.code === 'KeyF') triggerContextAction();
-    if (e.code === 'KeyL') launchLantern();
+    if (e.code === 'KeyJ') performAttack();
+    if (e.code === 'KeyK') performSkill();
   });
   window.addEventListener('keyup', e => { keys[e.code] = false; });
 
@@ -1421,7 +1591,7 @@
   window.addEventListener('mouseup', () => { mouseDrag = false; });
   window.addEventListener('wheel', e => { camDist = Math.max(8, Math.min(44, camDist + e.deltaY * 0.015)); }, { passive: true });
 
-  // 모바일 조이스틱 & 터치 시점 회전
+  // 모바일 조이스틱 & 터치 카메라
   const joyZone = document.getElementById('joystick-zone');
   const joyKnob = document.getElementById('joystick-knob');
   let joyId = null, joyVec = { x: 0, y: 0 };
@@ -1430,7 +1600,7 @@
     const r = joyZone.getBoundingClientRect();
     let dx = cx - (r.left + r.width / 2);
     let dy = cy - (r.top + r.height / 2);
-    const maxR = 38, dist = Math.hypot(dx, dy);
+    const maxR = 35, dist = Math.hypot(dx, dy);
     if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
     joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
     joyVec.x = dx / maxR; joyVec.y = dy / maxR;
@@ -1458,79 +1628,44 @@
   }, { passive: true });
   renderer.domElement.addEventListener('touchend', e => { for (const t of e.changedTouches) if (t.identifier === camTouchId) camTouchId = null; });
 
-  // 상단 버튼 이벤트
-  document.getElementById('btn-time').addEventListener('click', () => {
-    timeIdx = (timeIdx + 1) % timeModes.length;
-    applyTimeMode(timeIdx);
-  });
+  // 상단 툴바 이벤트
+  document.getElementById('btn-time').addEventListener('click', () => { timeIdx = (timeIdx + 1) % timeModes.length; applyTimeMode(timeIdx); });
   document.getElementById('btn-bgm').addEventListener('click', () => {
     bgmEnabled = !bgmEnabled;
-    document.getElementById('btn-bgm').textContent = `🎵 힐링 오르골: ${bgmEnabled ? 'ON' : 'OFF'}`;
-    if (bgmEnabled) { initAudio(); playChime(523.25, 1.5, 0.06); }
+    document.getElementById('btn-bgm').textContent = `🎵 오르골: ${bgmEnabled ? 'ON' : 'OFF'}`;
+    if (bgmEnabled) { initAudio(); playTone(523.25, 1.2, 0.06); }
   });
-  document.getElementById('btn-photo').addEventListener('click', () => {
-    document.body.classList.add('photo-mode');
-    showToast('📷 포토 모드! 화면을 드래그해 구도를 잡고 스크린샷을 찍어보세요.');
-  });
-  document.getElementById('exit-photo-btn').addEventListener('click', () => document.body.classList.remove('photo-mode'));
-
-  // 도감 모달 열기/닫기
-  document.getElementById('btn-book').addEventListener('click', () => {
-    const sGrid = document.getElementById('stamp-list');
-    sGrid.innerHTML = stamps.map(s => `<div class="stamp-item ${s.done ? 'done' : ''}">${s.done ? '✅ ' : '⬜ '}${s.name}</div>`).join('');
-
-    const fKeys = Object.keys(caughtFishMap);
-    document.getElementById('fish-list').innerHTML = fKeys.length
-      ? fKeys.map(k => `• ${k}: <b>${caughtFishMap[k]}마리</b>`).join('<br>')
-      : '아직 잡은 물고기가 없습니다. 당동체육공원 연못 데크로 가보세요!';
-
-    document.getElementById('wish-stats-text').textContent = `날린 소원 풍등: ${lanternTotal}개 · 모은 행운 아이템: ${luckCount}개`;
-    document.getElementById('book-modal').style.display = 'flex';
-  });
-  document.getElementById('close-book-btn').addEventListener('click', () => { document.getElementById('book-modal').style.display = 'none'; });
+  document.getElementById('btn-photo').addEventListener('click', () => { document.body.classList.add('photo-mode'); });
+  document.getElementById('exit-photo-btn').addEventListener('click', () => { document.body.classList.remove('photo-mode'); });
 
   document.getElementById('enter-btn').addEventListener('click', () => {
+    const nickVal = document.getElementById('input-nick').value.trim();
+    const roomVal = document.getElementById('input-room').value.trim();
     document.getElementById('intro-modal').style.display = 'none';
     initAudio();
     startBGM();
-    playChime(523.25, 1.8, 0.07);
-    showToast('👑 당동주공 2-2단지 중앙 광장에 오신 것을 환영합니다!');
+    connectMultiplayer(nickVal, roomVal);
   });
 
-  // 라벨 투영
-  const labelsLayer = document.getElementById('labels-layer');
+  // 3D 라벨 & 이름표 2D 투영
   const labelEls = labelTargets.map(it => {
     const el = document.createElement('div');
     el.className = 'world-label' + (it.isHero ? ' hero' : '');
     el.textContent = it.text;
-    labelsLayer.appendChild(el);
+    overlayLayer.appendChild(el);
     return { el, pos: it.pos };
   });
 
-  function updateProjections() {
-    const tv = new THREE.Vector3();
-    labelEls.forEach(item => {
-      tv.copy(item.pos).project(camera);
-      if (tv.z > 1) { item.el.style.opacity = '0'; return; }
-      item.el.style.left = `${(tv.x * 0.5 + 0.5) * window.innerWidth}px`;
-      item.el.style.top = `${(-tv.y * 0.5 + 0.5) * window.innerHeight}px`;
-      item.el.style.opacity = document.body.classList.contains('photo-mode') ? '0' : '1';
-    });
-
-    // NPC 근접 말풍선
-    npcs.forEach(n => {
-      const dist = Math.hypot(avatar.root.position.x - n.mesh.position.x, avatar.root.position.z - n.mesh.position.z);
-      if (dist < 11 && !document.body.classList.contains('photo-mode')) {
-        tv.set(n.mesh.position.x, 3.1, n.mesh.position.z).project(camera);
-        if (tv.z <= 1) {
-          n.bubble.style.display = 'block';
-          n.bubble.style.left = `${(tv.x * 0.5 + 0.5) * window.innerWidth}px`;
-          n.bubble.style.top = `${(-tv.y * 0.5 + 0.5) * window.innerHeight}px`;
-          return;
-        }
-      }
-      n.bubble.style.display = 'none';
-    });
+  function projectToScreen(vec3, el, hideIfPhoto = true) {
+    if (hideIfPhoto && document.body.classList.contains('photo-mode')) {
+      el.style.opacity = '0';
+      return;
+    }
+    const tv = vec3.clone().project(camera);
+    if (tv.z > 1) { el.style.opacity = '0'; return; }
+    el.style.left = `${(tv.x * 0.5 + 0.5) * window.innerWidth}px`;
+    el.style.top = `${(-tv.y * 0.5 + 0.5) * window.innerHeight}px`;
+    el.style.opacity = '1';
   }
 
   window.addEventListener('resize', () => {
@@ -1539,23 +1674,22 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // 14. 메인 애니메이션 루프
+  // 10. 메인 애니메이션 루프
   applyTimeMode(0);
   let walkCycle = 0;
 
   function animate() {
     requestAnimationFrame(animate);
 
-    // 1호선 전철 & 구름 & 왕관 & 분수 애니메이션
+    // 1호선 전철 & 군포 마을버스 & 구름 & 왕관 & 분수
     trainGroup.position.z += 0.42;
     if (trainGroup.position.z > 155) trainGroup.position.z = -155;
 
-    clouds.forEach(c => {
-      c.position.x += 0.025;
-      if (c.position.x > 160) c.position.x = -160;
-    });
+    townBus.position.x += 0.14;
+    if (townBus.position.x > 110) townBus.position.x = -105;
 
-    if (goldenCrownMesh) goldenCrownMesh.rotation.y += 0.015;
+    clouds.forEach(c => { c.position.x += 0.022; if (c.position.x > 160) c.position.x = -160; });
+    if (crownMesh) crownMesh.rotation.y += 0.015;
 
     fountainDrops.forEach(d => {
       d.phase += 0.08;
@@ -1564,15 +1698,33 @@
       d.mesh.position.set(-22 + Math.cos(d.angle) * r, 0.9 + Math.sin(t * Math.PI) * 2.1, -24 + Math.sin(d.angle) * r);
     });
 
-    // NPC 순찰
-    npcs.forEach(n => {
-      if (!n.axis) return;
-      n.mesh.position[n.axis] += 0.035 * n.dir;
-      if (n.mesh.position[n.axis] > n.maxV || n.mesh.position[n.axis] < n.minV) n.dir *= -1;
-      n.mesh.rotation.y = n.axis === 'x' ? (n.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (n.dir > 0 ? 0 : Math.PI);
-    });
+    // 스킬 쿨타임 & 파동 이펙트
+    if (skillCooldown > 0) {
+      skillCooldown--;
+      document.getElementById('btn-skill').classList.add('cooldown');
+      document.getElementById('skill-txt').textContent = `${Math.ceil(skillCooldown / 60)}초`;
+    } else {
+      document.getElementById('btn-skill').classList.remove('cooldown');
+      document.getElementById('skill-txt').textContent = '떡상파';
+    }
 
-    // 이동 입력
+    if (shockwaveTimer > 0) {
+      shockwaveTimer--;
+      const s = 1 + (24 - shockwaveTimer) * 0.28;
+      shockwaveMesh.scale.set(s, s, 1);
+      shockwaveMesh.material.opacity = shockwaveTimer / 24;
+    }
+
+    // 내 말풍선 타이머
+    if (myChatTimer > 0) {
+      myChatTimer--;
+      if (myChatTimer === 0) {
+        const cDiv = myTagEl.querySelector('.entity-chat');
+        if (cDiv) cDiv.style.display = 'none';
+      }
+    }
+
+    // 플레이어 이동 처리
     let mf = -joyVec.y, mr = joyVec.x;
     if (keys['KeyW'] || keys['ArrowUp']) mf += 1;
     if (keys['KeyS'] || keys['ArrowDown']) mf -= 1;
@@ -1581,120 +1733,161 @@
 
     const mag = Math.hypot(mf, mr);
     if (mag > 0) {
-      if (playerState === 'sitting') {
-        playerState = 'idle';
-        avatar.root.position.y = 0;
-        avatar.leftLeg.rotation.x = 0;
-        avatar.rightLeg.rotation.x = 0;
-      }
+      if (playerState === 'sitting') standUp();
       if (playerState === 'fishing') stopFishing();
-      emoteType = 'none'; emoteTimer = 0;
 
       const nf = mf / mag, nr = mr / mag;
       const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
       const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
-      const vx = (fx * nf + rx * nr) * 0.23;
-      const vz = (fz * nf + rz * nr) * 0.23;
+      const vx = (fx * nf + rx * nr) * 0.24;
+      const vz = (fz * nf + rz * nr) * 0.24;
 
-      avatar.root.position.x = Math.max(-105, Math.min(115, avatar.root.position.x + vx));
-      avatar.root.position.z = Math.max(-52, Math.min(58, avatar.root.position.z + vz));
-      avatar.root.rotation.y = Math.atan2(vx, vz);
+      player.root.position.x = Math.max(-105, Math.min(115, player.root.position.x + vx));
+      player.root.position.z = Math.max(-52, Math.min(58, player.root.position.z + vz));
+      player.root.rotation.y = Math.atan2(vx, vz);
 
-      // 관절 걷기 모션
       walkCycle += 0.22;
       const swing = Math.sin(walkCycle) * 0.65;
-      avatar.leftLeg.rotation.x = swing;
-      avatar.rightLeg.rotation.x = -swing;
-      avatar.leftArm.rotation.x = -swing * 0.85;
-      avatar.rightArm.rotation.x = swing * 0.85;
-      avatar.torso.position.y = 1.45 + Math.abs(Math.sin(walkCycle)) * 0.06;
-      avatar.headGroup.position.y = 2.28 + Math.abs(Math.sin(walkCycle)) * 0.07;
+      player.leftLeg.rotation.x = swing;
+      player.rightLeg.rotation.x = -swing;
+      player.leftArm.rotation.x = -swing * 0.85;
+      if (attackAnimTimer <= 0) player.rightArm.rotation.x = swing * 0.85;
 
-      // 현재 위치 안내 & 스탬프 체크
-      const px = avatar.root.position.x, pz = avatar.root.position.z;
+      // 위치 안내
+      const px = player.root.position.x, pz = player.root.position.z;
       const locEl = document.getElementById('location-hint');
       if (px < -72 && pz < 10) locEl.textContent = '🏫 용호고등학교 앞 명문 학세권';
-      else if (px < -46 && pz >= 15) locEl.textContent = '🌳 당동체육공원 & 연못 낚시터';
+      else if (px < -46 && pz >= 15) locEl.textContent = '🌳 당동체육공원 & 연못';
       else if (px >= -46 && px <= 2) locEl.textContent = '👑 당동주공 2-2단지 (당동 대표아파트)';
-      else if (px > 2 && px <= 46) locEl.textContent = '🏢 당동주공 3단지 숲세권 산책길';
-      else if (px > 46 && px <= 92) locEl.textContent = '🏢 당동주공 4단지 역세권 거리';
+      else if (px > 2 && px <= 46) locEl.textContent = '🏢 당동주공 3단지 거리';
+      else if (px > 46 && px <= 92) locEl.textContent = '🏢 당동주공 4단지 거리';
       else locEl.textContent = '🚉 당정역 (1호선 초역세권)';
-
-      stamps.forEach(st => {
-        if (!st.done && Math.hypot(px - st.x, pz - st.z) < st.r) {
-          st.done = true;
-          updateStatsUI();
-          playChime(659.25, 1.5, 0.08);
-          showToast(`🗺️ 산책 스탬프 획득! [${st.name}] 방문 완료!`);
-          if (stamps.every(s => s.done)) {
-            setTimeout(() => launchLantern('🎊 당동 5대 명소 스탬프 완주! 주공 2-2단지 영원한 대장주 등극!'), 900);
-          }
-        }
-      });
     } else if (playerState === 'idle') {
-      // 정지 & 이모트 관절 애니메이션
-      walkCycle += 0.05;
-      avatar.leftLeg.rotation.x *= 0.85;
-      avatar.rightLeg.rotation.x *= 0.85;
+      player.leftLeg.rotation.x *= 0.85;
+      player.rightLeg.rotation.x *= 0.85;
+      player.leftArm.rotation.x *= 0.85;
+      if (attackAnimTimer <= 0) player.rightArm.rotation.x *= 0.85;
+    }
 
-      if (emoteTimer > 0) {
-        emoteTimer--;
-        if (emoteType === 'wave') {
-          avatar.rightArm.rotation.x = -2.6;
-          avatar.rightArm.rotation.z = Math.sin(emoteTimer * 0.35) * 0.45;
-          avatar.leftArm.rotation.x *= 0.85;
-        } else if (emoteType === 'cheer') {
-          avatar.leftArm.rotation.x = -2.75;
-          avatar.rightArm.rotation.x = -2.75;
-          avatar.torso.position.y = 1.45 + Math.abs(Math.sin(emoteTimer * 0.25)) * 0.12;
-        } else if (emoteType === 'dance') {
-          avatar.torso.rotation.y = Math.sin(emoteTimer * 0.25) * 0.35;
-          avatar.leftArm.rotation.x = -1.4 + Math.sin(emoteTimer * 0.25) * 0.6;
-          avatar.rightArm.rotation.x = -1.4 - Math.sin(emoteTimer * 0.25) * 0.6;
-        }
-      } else {
-        avatar.torso.rotation.y *= 0.85;
-        avatar.leftArm.rotation.x *= 0.85;
-        avatar.leftArm.rotation.z *= 0.85;
-        avatar.rightArm.rotation.x *= 0.85;
-        avatar.rightArm.rotation.z *= 0.85;
-        avatar.torso.position.y = 1.45 + Math.sin(walkCycle) * 0.025;
-        avatar.headGroup.position.y = 2.28 + Math.sin(walkCycle) * 0.03;
-      }
+    // 공격 휘두르기 애니메이션
+    if (attackAnimTimer > 0) {
+      attackAnimTimer--;
+      player.rightArm.rotation.x = -2.2 + (16 - attackAnimTimer) * 0.16;
+      player.torso.rotation.y = Math.sin((16 - attackAnimTimer) * 0.25) * 0.45;
+      slashRing.material.opacity = (attackAnimTimer / 16) * 0.85;
+    } else {
+      player.torso.rotation.y *= 0.85;
+      slashRing.material.opacity = 0;
     }
 
     // 점프 물리
     if (!isGrounded && playerState === 'idle') {
-      avatar.root.position.y += vy;
+      player.root.position.y += vy;
       vy -= 0.014;
-      if (avatar.root.position.y <= 0) {
-        avatar.root.position.y = 0;
-        vy = 0;
-        isGrounded = true;
-      }
+      if (player.root.position.y <= 0) { player.root.position.y = 0; vy = 0; isGrounded = true; }
     }
 
-    // 낚시 찌 & 낚싯줄 업데이트
+    // 낚시 찌 업데이트
     if (playerState === 'fishing') {
-      bobberMesh.position.y = (fishPhase === 'bite' ? 0.22 : 0.42) + Math.sin(walkCycle * 3) * (fishPhase === 'bite' ? 0.14 : 0.04);
+      bobberMesh.position.y = (fishPhase === 'bite' ? 0.22 : 0.42) + Math.sin(Date.now() * 0.01) * (fishPhase === 'bite' ? 0.14 : 0.04);
       const tipPos = new THREE.Vector3(0, 2.9, 1.8);
-      avatar.rodGroup.localToWorld(tipPos);
+      player.rodGroup.localToWorld(tipPos);
       fishingLine.geometry.setFromPoints([tipPos, bobberMesh.position]);
     }
 
-    // 행운 아이템 회전 & 수집 체크
-    luckyItems.forEach(item => {
-      item.phase += 0.05;
-      item.mesh.rotation.y += 0.04;
-      item.mesh.position.y = 0.72 + Math.sin(item.phase) * 0.18;
-
-      if (Math.hypot(avatar.root.position.x - item.mesh.position.x, avatar.root.position.z - item.mesh.position.z) < 1.8) {
-        luckCount++;
-        updateStatsUI();
-        playChime(item.isClover ? 659.25 : 587.33, 1.1, 0.06);
-        showToast(item.isClover ? '🍀 행운의 네잎클로버 획득! 2-2단지에 행운이 깃듭니다!' : '🌸 벚꽃잎 채집! 기분 좋은 산책 에너지 충전!');
-        item.mesh.position.set(-92 + Math.random() * 195, 0.72, -42 + Math.random() * 88);
+    // NPC AI & 전투 루프
+    npcs.forEach(n => {
+      if (n.deadTimer > 0) {
+        n.deadTimer--;
+        if (n.deadTimer === 0) {
+          n.hp = n.maxHp;
+          n.aggro = n.isVillain;
+          n.rig.root.position.set(n.homeX, 0, n.homeZ);
+          n.rig.root.visible = true;
+          n.tagEl.style.display = 'flex';
+          const hpBar = n.tagEl.querySelector('.hp-fill');
+          if (hpBar) hpBar.style.width = '100%';
+        }
+        return;
       }
+
+      const dx = player.root.position.x - n.rig.root.position.x;
+      const dz = player.root.position.z - n.rig.root.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (n.aggro && dist < 16) {
+        // 플레이어 추적 및 반격
+        n.rig.root.rotation.y = Math.atan2(dx, dz);
+        if (dist > 2.3) {
+          n.rig.root.position.x += (dx / dist) * 0.085;
+          n.rig.root.position.z += (dz / dist) * 0.085;
+          n.walkPhase += 0.2;
+          n.rig.leftLeg.rotation.x = Math.sin(n.walkPhase) * 0.6;
+          n.rig.rightLeg.rotation.x = -Math.sin(n.walkPhase) * 0.6;
+        } else {
+          n.rig.leftLeg.rotation.x *= 0.8;
+          n.rig.rightLeg.rotation.x *= 0.8;
+          if (n.atkCooldown <= 0) {
+            n.atkCooldown = 95;
+            n.rig.rightArm.rotation.x = -1.8;
+            const hitDmg = n.isVillain ? 8 : 4;
+            myHp = Math.max(10, myHp - hitDmg);
+            updateTopStats();
+            showDamagePopup(new THREE.Vector3(player.root.position.x, 2.8, player.root.position.z), `-${hitDmg}`, true);
+          }
+        }
+      } else {
+        // 평상시 순찰
+        n.walkPhase += 0.05;
+        n.rig.root.position.x += Math.cos(n.walkPhase * 0.2) * 0.025;
+        n.rig.leftLeg.rotation.x = Math.sin(n.walkPhase) * 0.25;
+        n.rig.rightLeg.rotation.x = -Math.sin(n.walkPhase) * 0.25;
+      }
+
+      if (n.atkCooldown > 0) {
+        n.atkCooldown--;
+        if (n.atkCooldown < 80) n.rig.rightArm.rotation.x *= 0.85;
+      }
+
+      // 말풍선 표시
+      const cDiv = n.tagEl.querySelector('.entity-chat');
+      if (cDiv) {
+        if (n.chatTimer > 0 || dist < 8) {
+          if (n.chatTimer > 0) n.chatTimer--;
+          cDiv.style.display = 'block';
+          cDiv.textContent = n.chatMsg;
+        } else {
+          cDiv.style.display = 'none';
+        }
+      }
+
+      projectToScreen(new THREE.Vector3(n.rig.root.position.x, 3.05, n.rig.root.position.z), n.tagEl);
+    });
+
+    // 원격 친구 보간 이동 & 투영
+    Object.values(remoteFriends).forEach(f => {
+      const prevX = f.rig.root.position.x;
+      const prevZ = f.rig.root.position.z;
+      f.rig.root.position.x += (f.targetX - prevX) * 0.22;
+      f.rig.root.position.z += (f.targetZ - prevZ) * 0.22;
+      f.rig.root.rotation.y = f.targetRy;
+
+      const moved = Math.hypot(f.rig.root.position.x - prevX, f.rig.root.position.z - prevZ);
+      if (moved > 0.02) {
+        f.walkPhase += 0.25;
+        f.rig.leftLeg.rotation.x = Math.sin(f.walkPhase) * 0.6;
+        f.rig.rightLeg.rotation.x = -Math.sin(f.walkPhase) * 0.6;
+      } else {
+        f.rig.leftLeg.rotation.x *= 0.85;
+        f.rig.rightLeg.rotation.x *= 0.85;
+      }
+      if (f.attackTimer > 0) {
+        f.attackTimer--;
+        f.rig.rightArm.rotation.x = -2.0;
+      } else {
+        f.rig.rightArm.rotation.x *= 0.85;
+      }
+      projectToScreen(new THREE.Vector3(f.rig.root.position.x, 3.05, f.rig.root.position.z), f.tagEl);
     });
 
     // 풍등 상승
@@ -1707,19 +1900,19 @@
       if (l.life <= 0) { scene.remove(l.mesh); lanterns.splice(i, 1); }
     }
 
-    if (playerState === 'sitting') camYaw += 0.002;
+    updateContextSpot();
 
-    updateContextCheck();
-
-    // 3인칭 카메라 추적
-    const lookTarget = new THREE.Vector3(avatar.root.position.x, avatar.root.position.y + 1.9, avatar.root.position.z);
+    // 카메라 추적
+    const lookTarget = new THREE.Vector3(player.root.position.x, player.root.position.y + 1.9, player.root.position.z);
     const cx = lookTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist;
     const cy = Math.max(1.6, lookTarget.y + Math.sin(camPitch) * camDist);
     const cz = lookTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist;
-    camera.position.lerp(new THREE.Vector3(cx, cy, cz), 0.15);
+    camera.position.lerp(new THREE.Vector3(cx, cy, cz), 0.16);
     camera.lookAt(lookTarget);
 
-    updateProjections();
+    labelEls.forEach(it => projectToScreen(it.pos, it.el));
+    projectToScreen(new THREE.Vector3(player.root.position.x, player.root.position.y + 3.05, player.root.position.z), myTagEl);
+
     renderer.render(scene, camera);
   }
 
